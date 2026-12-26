@@ -1,0 +1,41 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+frontend/dist/
+.DS_Store
+
+# Local database and stored uploads/pipelines
+backend/mlbenchx.db
+# SQLite's write-ahead log and its shared-memory index. They appear now that the
+# connection opens in WAL mode — which it does because a worker process and the web
+# process write to this file at the same time. They are part of the database, not
+# separate artifacts, and committing them would commit a torn copy of it.
+backend/mlbenchx.db-wal
+backend/mlbenchx.db-shm
+backend/storage/
+
+# Generated on demand by backend/tests/fixtures/generate.py — ~10 MB
+backend/tests/fixtures/perf_10mb.csv
+
+# Coverage output
+backend/htmlcov/
+backend/.coverage
+.claude/settings.local.json
+
+.claude/skills/
+skills-lock.json
+.impeccable
+.playwright-mcp
+.claude
+docs
+project_report
+
+
+# Local secrets. Nothing loads these automatically — see README "Settings added
+# since October" — but an .env holding MLBENCHX_GEMINI_API_KEY must never be
+# committable, so it is ignored whether or not anything reads it.
+.env
+.env.*
+.env.example
