@@ -105,6 +105,39 @@ export type HealthDimension = {
   status: "good" | "concern";
 };
 
+/**
+ * What a plan does to a dataset's health: the same assessment run twice, over the raw
+ * upload and over the frame the plan prepares.
+ *
+ * `ok: false` carries `error` and no scores — an unrunnable combination of choices is a
+ * useful answer, not a failure, so the screen keeps its last good reading and marks it
+ * stale rather than blanking.
+ *
+ * `sampled` matters to how the number should be read. Over `PREVIEW_ROW_CAP` rows the
+ * preview scores a stratified sample, because the question a dropdown asks is "better or
+ * worse?", not "what exactly will the artifact be".
+ */
+export type PlanHealthPreview = {
+  ok: boolean;
+  error?: string;
+  sampled: boolean;
+  sample_rows: number;
+  source_rows?: number;
+  n_features?: number;
+  plan_id?: string;
+  plan_version?: number;
+  before?: Health;
+  after?: Health;
+  comparison?: HealthComparison;
+};
+
+export type HealthComparison = {
+  score: { before: number; after: number; delta: number };
+  rows: { before: number; after: number; delta: number };
+  columns: { before: number; after: number; delta: number };
+  dimensions: { key: string; label: string; before: number; after: number; delta: number }[];
+};
+
 export type ClassBalance = {
   ratio: number;
   imbalanced: boolean;
@@ -941,6 +974,30 @@ export const api = {
     columns: Record<string, { action: PlanAction }>,
     options?: Partial<PlanOptions>,
   ) => request<Plan>(`/api/plans/${planId}`, put({ columns, options: options ?? null })),
+
+  /**
+   * Score the dataset before and after this plan — without storing a plan version.
+   *
+   * Takes the same `columns` shape as `editPlan`, so the review screen can preview the
+   * edits a reader is still deciding about. That is the point: edits are collected and
+   * sent once, and a preview that needed a stored plan would write a version for every
+   * dropdown anybody tried.
+   *
+   * The plan genuinely runs on the server, on a capped sample for large files. It is
+   * fast (~60-150ms on an ordinary file) but it is not free: call it debounced.
+   */
+  previewPlanHealth: (
+    planId: string,
+    columns: Record<string, { action: PlanAction }> = {},
+    options?: Partial<PlanOptions>,
+    signal?: AbortSignal,
+  ) =>
+    request<PlanHealthPreview>(`/api/plans/${planId}/health-preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ columns, options: options ?? null }),
+      signal,
+    }),
 
   /**
    * Queue a run of this plan. Resolves as soon as the run row exists and the work is

@@ -52,7 +52,7 @@ from app.db import (
 )
 from app import config, progress
 from app.plan import ACTIONS_FOR_KIND
-from app.services import advisor, jobs, planning, results, reuse, training_job
+from app.services import advisor, jobs, plan_health, planning, results, reuse, training_job
 from app.services.ingest import IngestError, IngestResult, read_upload
 from app.storage import StorageError, get_storage
 
@@ -333,6 +333,56 @@ def edit_plan(
     row = planning.store_plan(session, dataset, edited, parent=parent, origin="edited")
     session.commit()
     return plan_view(row, planning.plan_versions(session, dataset.id))
+
+
+@router.post(
+    "/api/plans/{plan_id}/health-preview",
+    summary="What this plan would do to the dataset's health",
+)
+def preview_plan_health(
+    plan_id: str,
+    request: EditRequest | None = None,
+    session: Session = Depends(get_session),
+) -> Any:
+    """Score the dataset before and after this plan, without storing anything.
+
+    Takes the same body as ``PUT /api/plans/{id}`` so that *unsaved* edits can be
+    previewed. That is the whole point: the review screen collects changes and sends
+    them once, so a preview that could only score a stored plan would force a version to
+    be written for every dropdown the reader tried — turning an experiment into a commit.
+
+    A ``GET`` would be the more natural verb for something that changes nothing, and it
+    is deliberately not used: the overrides are a structured document, and encoding one
+    into a query string would cap how many columns could be previewed at the length of a
+    URL.
+
+    The plan actually runs. See ``services/plan_health.py`` for why this is measured
+    rather than estimated, and what the row cap costs.
+    """
+    plan_row = _get_plan(plan_id, session)
+    dataset = _get_dataset(plan_row.dataset_id, session)
+
+    edits = request or EditRequest()
+    try:
+        plan = planning.apply_overrides(
+            planning.plan_object(plan_row),
+            columns={name: change.model_dump() for name, change in edits.columns.items()},
+            options=edits.options,
+        )
+    except planning.PlanningError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        frame = planning.read_dataset_frame(dataset).frame
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=400, detail=f"The dataset could not be read: {exc}"
+        ) from exc
+
+    result = plan_health.preview(frame, plan)
+    result["plan_id"] = plan_row.id
+    result["plan_version"] = plan_row.version
+    return result
 
 
 # --------------------------------------------------------------------------------------

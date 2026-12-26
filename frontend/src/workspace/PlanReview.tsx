@@ -60,9 +60,11 @@ import { RunTheatre } from "./RunTheatre";
 import { TrainingTheatre } from "./TrainingTheatre";
 import { AdvisorPanel } from "./AdvisorPanel";
 import { DiagnosisChip, ModelEvidence, SelectionNote } from "./ModelEvidence";
+import { PlanHealth } from "./PlanHealth";
+import { openCodeWindow, codeWindowUrl } from "./codeWindow";
 // Note: `Tooltip` in this file is recharts', not ours. The vocabulary tooltip arrives
 // through `Term`, which wraps the shared one, so the two never have to share a name.
-import { ChevronRight, Code2, Database, PlayCircle, Sparkles } from "lucide-react";
+import { ChevronRight, Code2, Database, ExternalLink, PlayCircle, Sparkles } from "lucide-react";
 import { describeStats } from "../explain/stats";
 import { Mechanism } from "../explain/Mechanism";
 import { Term } from "../explain/Term";
@@ -1463,6 +1465,24 @@ export function PlanReview({
             <Button variant="ghost" onClick={onExit}>
               Back
             </Button>
+            {/* Its own window, not a dialog. Reading the generated pipeline is something
+                people do *beside* the plan — comparing a dropdown against the line it
+                produces — and a modal would hide the thing being compared against. The
+                helper falls back to a same-tab navigation when a pop-up blocker refuses,
+                because a refusal that silently does nothing is the worst outcome. */}
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (!openCodeWindow(datasetId)) {
+                  window.location.href = codeWindowUrl(datasetId);
+                }
+              }}
+              title="Open the generated preprocessing code in its own window, where it can be edited and recompiled"
+            >
+              <Code2 size={13} aria-hidden />
+              Review the code
+              <ExternalLink size={11} className="opacity-60" aria-hidden />
+            </Button>
             <Button
               variant="ghost"
               onClick={() => setEdits({})}
@@ -1520,6 +1540,12 @@ export function PlanReview({
               : undefined
           }
         />
+
+        {/* Between the advisor and the columns on purpose. The advisor explains where
+            the decisions came from, the table is where they are changed, and this is the
+            consequence of changing them — so it sits at the boundary, visible while a
+            reader works down the table. */}
+        <PlanHealth planId={plan.id} edits={edits} />
 
         <section>
           <PanelHeading aside={

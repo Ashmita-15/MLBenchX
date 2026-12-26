@@ -702,6 +702,17 @@ def carry_out(
     run.feature_schema = result.schema
     run.warnings = result.warnings
     run.checks = result.checks
+    # The dataset's health before and after this plan, measured on the frame that was
+    # actually prepared. Recorded under `checks` rather than in a column of its own: it
+    # is a check on preparation, the column is already JSON, and a run stored before this
+    # existed simply has no `health` key — which every reader of it treats as "not
+    # measured" rather than as zero.
+    try:
+        from app.services.plan_health import measure
+
+        run.checks = {**(run.checks or {}), "health": measure(frame, result.X_train, plan.target)}
+    except Exception:  # noqa: BLE001 - a health reading must never fail a good run
+        pass
     run.artifacts = artifacts
     session.commit()
     progress.emit(

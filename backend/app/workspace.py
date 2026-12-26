@@ -294,10 +294,26 @@ def create_workspace(
     frame = _frame(dataset)
 
     if existing is not None:
+        # A workspace made before the plan existed — or before this alignment did — can
+        # be pointed at the wrong column. Repointing it is safe only while the code is
+        # still the generated one: once somebody has edited it, their edits are
+        # authoritative and regenerating would throw their work away to fix a default.
+        planned = _planned_target(dataset_id, session)
+        config = _config_of(existing)
+        if planned and not existing.code_is_edited and config.target != planned:
+            config.target = planned
+            existing.config = config.model_dump()
+            existing.code = generate(config, SourceFormat.from_dataset(dataset))
+            _record(
+                existing, "retargeted",
+                f"Target → {planned}, to match the plan for this dataset", session,
+                config=existing.config,
+            )
+            session.commit()
         response.status_code = 200
         return _serialise(existing, frame, session)
 
-    config = PipelineConfig(target=_guess_target(frame))
+    config = PipelineConfig(target=_planned_target(dataset_id, session) or _guess_target(frame))
     workspace = Workspace(
         id=uuid.uuid4().hex,
         dataset_id=dataset_id,
@@ -328,6 +344,30 @@ def create_workspace(
             config=workspace.config)
     session.commit()
     return _serialise(workspace, frame, session)
+
+
+def _planned_target(dataset_id: str, session: Session) -> str | None:
+    """The target the user already chose for this dataset, if they chose one.
+
+    The plan screen is where the problem gets decided — by detection, by the advisor, or
+    by the person picking from the list. The workspace used to ignore all of that and run
+    its own detector, which on Titanic picked ``Sex`` while the plan predicted
+    ``Survived``. Opening "review the code" from a plan then showed a correct pipeline for
+    the wrong question, which is a worse failure than showing none: it looks right.
+
+    Returns ``None`` when there is no plan, which leaves the old detector in charge — the
+    workspace is still reachable on its own, for a dataset that never went through
+    planning.
+    """
+    from app.db import Plan
+
+    row = (
+        session.query(Plan)
+        .filter(Plan.dataset_id == dataset_id)
+        .order_by(Plan.version.desc())
+        .first()
+    )
+    return row.target if row else None
 
 
 def _guess_target(frame: pd.DataFrame) -> str | None:
