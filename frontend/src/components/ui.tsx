@@ -1,41 +1,50 @@
 /**
- * The small, shared pieces — the ones used often enough that a second copy would
- * eventually diverge from the first.
+ * The shared primitives. Every screen is assembled from these, so a control has one
+ * height, a status one vocabulary, and a table one behaviour.
  *
- * Everything here is built on the tokens in `index.css` rather than raw colours, so a
- * change to the palette moves the whole app at once. Everything here is also
- * keyboard-reachable and labelled: a toggle that only a mouse can reach would make the
- * central interaction of this product unavailable to some of the people using it.
+ * Status is always an icon and a word as well as a colour, and everything here can be
+ * reached and operated from the keyboard.
  */
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  CircleDashed,
+  Info,
+  Loader2,
+  OctagonAlert,
+  Search,
+  X,
+  XCircle,
+} from "lucide-react";
+
+export type Tone = "neutral" | "good" | "warn" | "danger" | "info" | "accent";
 
 // ---------------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------------
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-type ButtonSize = "sm" | "md" | "lg";
+type ButtonSize = "sm" | "md";
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    "bg-accent text-void hover:bg-[color-mix(in_oklab,var(--color-accent)_88%,white)] " +
-    "disabled:bg-accent-dim disabled:text-muted",
-  secondary:
-    "bg-raised text-text border border-line-strong hover:border-faint hover:bg-[color-mix(in_oklab,var(--color-raised)_70%,white_4%)]",
-  ghost: "text-muted hover:text-text hover:bg-raised",
-  danger:
-    "bg-transparent text-danger border border-[color-mix(in_oklab,var(--color-danger)_40%,transparent)] " +
-    "hover:bg-[color-mix(in_oklab,var(--color-danger)_12%,transparent)]",
+  primary: "bg-accent text-on-accent border border-accent hover:bg-accent-hover hover:border-accent-hover",
+  secondary: "bg-surface text-text border border-line-strong hover:bg-subtle",
+  ghost: "text-muted border border-transparent hover:text-text hover:bg-subtle",
+  danger: "bg-surface text-danger border border-danger-border hover:bg-danger-surface",
+};
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  sm: "h-9 px-3.5 text-[14px]",
+  md: "h-11 px-5 text-[16px]",
 };
 
-const BUTTON_SIZES: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-[13px] gap-1.5 rounded-md",
-  md: "h-9 px-3.5 text-[14px] gap-2 rounded-lg",
-  lg: "h-11 px-5 text-[15px] gap-2 rounded-lg",
-};
+const buttonClass = (variant: ButtonVariant, size: ButtonSize, className: string) =>
+  `inline-flex shrink-0 items-center justify-center gap-2 rounded-control font-semibold whitespace-nowrap
+   transition-colors disabled:cursor-not-allowed disabled:opacity-50
+   ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`;
 
 export function Button({
   variant = "secondary",
@@ -50,10 +59,52 @@ export function Button({
   children: ReactNode;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
+    <button type="button" className={buttonClass(variant, size, className)} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+/** A link that looks like a button. Navigation and downloads are links, not buttons. */
+export function ButtonLink({
+  variant = "secondary",
+  size = "md",
+  className = "",
+  children,
+  ...rest
+}: {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  className?: string;
+  children: ReactNode;
+} & React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+  return (
+    <a className={buttonClass(variant, size, className)} {...rest}>
+      {children}
+    </a>
+  );
+}
+
+export function IconButton({
+  label,
+  children,
+  active = false,
+  className = "",
+  ...rest
+}: {
+  label: string;
+  children: ReactNode;
+  active?: boolean;
+  className?: string;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
     <button
-      className={`inline-flex items-center justify-center font-medium whitespace-nowrap transition-colors
-        disabled:cursor-not-allowed disabled:opacity-55
-        ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
+      type="button"
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control transition-colors
+        hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-40
+        ${active ? "text-accent" : "text-muted hover:text-text"} ${className}`}
       {...rest}
     >
       {children}
@@ -62,33 +113,20 @@ export function Button({
 }
 
 // ---------------------------------------------------------------------------------
-// Toggle
+// Inputs
 // ---------------------------------------------------------------------------------
 
-/**
- * The switch on every step card — the most-used control in the product.
- *
- * It is a real `<button role="switch">` with `aria-checked`, not a styled checkbox,
- * because a screen reader has to announce the state and because the page needs to be
- * able to intercept the change to ask "are you sure?" before it happens.
- */
 export function Toggle({
   checked,
   onChange,
   disabled = false,
   label,
-  size = "md",
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   label: string;
-  size?: "sm" | "md";
 }) {
-  const dimensions = size === "sm" ? "h-4.5 w-8" : "h-5 w-9";
-  const knob = size === "sm" ? "h-3 w-3" : "h-3.5 w-3.5";
-  const travel = size === "sm" ? "translate-x-3.5" : "translate-x-4";
-
   return (
     <button
       type="button"
@@ -97,47 +135,33 @@ export function Toggle({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex shrink-0 items-center rounded-full border transition-colors
-        disabled:cursor-not-allowed disabled:opacity-45 ${dimensions}
-        ${
-          checked
-            ? "border-accent bg-[color-mix(in_oklab,var(--color-accent)_28%,transparent)]"
-            : "border-line-strong bg-sunken"
-        }`}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors
+        disabled:cursor-not-allowed disabled:opacity-45
+        ${checked ? "border-accent bg-accent" : "border-line-strong bg-subtle"}`}
     >
       <span
-        className={`pointer-events-none ml-0.5 rounded-full transition-transform duration-200 ${knob}
-          ${checked ? `${travel} bg-accent` : "translate-x-0 bg-faint"}`}
+        className={`pointer-events-none ml-[3px] h-4 w-4 rounded-full transition-transform
+          ${checked ? "translate-x-5 bg-white" : "translate-x-0 bg-faint"}`}
       />
     </button>
   );
 }
 
-// ---------------------------------------------------------------------------------
-// Segmented control
-// ---------------------------------------------------------------------------------
-
-/** A short, mutually exclusive choice — scaler, outlier action, preview tab. */
+/** A short, mutually exclusive choice. */
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
-  size = "md",
 }: {
   value: T;
-  options: { value: T; label: string; hint?: string }[];
+  options: { value: T; label: string; hint?: string; disabled?: boolean }[];
   onChange: (next: T) => void;
   label: string;
-  size?: "sm" | "md";
 }) {
   return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="inline-flex rounded-lg border border-line bg-sunken p-0.5"
-    >
-      {options.map((option) => {
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-control border border-line-strong bg-surface">
+      {options.map((option, index) => {
         const active = option.value === value;
         return (
           <button
@@ -146,10 +170,12 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             title={option.hint}
+            disabled={option.disabled}
             onClick={() => onChange(option.value)}
-            className={`rounded-md font-medium transition-colors
-              ${size === "sm" ? "px-2 py-1 text-[12px]" : "px-2.5 py-1.5 text-[13px]"}
-              ${active ? "bg-raised text-text shadow-sm" : "text-muted hover:text-text"}`}
+            className={`h-10 px-4 text-[14px] font-medium transition-colors disabled:opacity-45
+              ${index > 0 ? "border-l border-line-strong" : "rounded-l-[7px]"}
+              ${index === options.length - 1 ? "rounded-r-[7px]" : ""}
+              ${active ? "bg-accent text-on-accent" : "text-muted hover:text-text"}`}
           >
             {option.label}
           </button>
@@ -159,31 +185,32 @@ export function Segmented<T extends string>({
   );
 }
 
-// ---------------------------------------------------------------------------------
-// Select
-// ---------------------------------------------------------------------------------
-
 export function Select<T extends string>({
   value,
   options,
   onChange,
   label,
   id,
+  disabled,
+  className = "",
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (next: T) => void;
   label: string;
   id?: string;
+  disabled?: boolean;
+  className?: string;
 }) {
   return (
     <select
       id={id}
       aria-label={label}
       value={value}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value as T)}
-      className="h-8 rounded-md border border-line bg-sunken px-2 text-[13px] text-text
-        transition-colors hover:border-line-strong focus:border-accent focus:outline-none"
+      className={`h-11 max-w-full rounded-control border border-line-strong bg-surface px-3 text-table text-text
+        transition-colors hover:border-faint disabled:opacity-60 ${className}`}
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
@@ -191,6 +218,35 @@ export function Select<T extends string>({
         </option>
       ))}
     </select>
+  );
+}
+
+export function SearchInput({
+  value,
+  onChange,
+  label,
+  placeholder = label,
+  className = "w-72 max-w-full",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  label: string;
+  placeholder?: string;
+  className?: string;
+}) {
+  return (
+    <div className={`relative ${className}`}>
+      <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
+      <input
+        type="search"
+        value={value}
+        aria-label={label}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-11 w-full rounded-control border border-line-strong bg-surface pr-3 pl-10 text-table
+          text-text placeholder:text-faint hover:border-faint"
+      />
+    </div>
   );
 }
 
@@ -212,7 +268,6 @@ export function Dialog({
   children,
   footer,
   width = "max-w-lg",
-  tone = "neutral",
   flush = false,
 }: {
   open: boolean;
@@ -221,7 +276,6 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
-  tone?: "neutral" | "warn" | "danger";
   /**
    * Give the body a fixed height and no padding of its own.
    *
@@ -272,19 +326,13 @@ export function Dialog({
 
   if (!open) return null;
 
-  const accentBorder = {
-    neutral: "border-line-strong",
-    warn: "border-[color-mix(in_oklab,var(--color-warn)_45%,transparent)]",
-    danger: "border-[color-mix(in_oklab,var(--color-danger)_45%,transparent)]",
-  }[tone];
-
   return createPortal(
-    <div className="fade fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button
         aria-label="Close"
         tabIndex={-1}
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-void/80 backdrop-blur-sm"
+        className="absolute inset-0 cursor-default bg-[rgb(29_30_33/0.4)]"
       />
       <div
         ref={panelRef}
@@ -292,24 +340,24 @@ export function Dialog({
         aria-modal="true"
         aria-label={typeof title === "string" ? title : undefined}
         tabIndex={-1}
-        className={`rise relative w-full rounded-xl border bg-surface shadow-2xl
-          focus:outline-none ${accentBorder} ${width} ${
+        className={`relative w-full rounded-panel bg-surface shadow-lg
+          focus:outline-none ${width} ${
             flush ? "flex h-[90vh] flex-col overflow-hidden" : "max-h-[86vh] overflow-y-auto"
           }`}
       >
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4">
-          <h2 className="font-display text-[17px] leading-snug font-semibold text-text">{title}</h2>
+        <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-6 pb-2">
+          <h2 className="font-display text-page font-semibold text-text">{title}</h2>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="-mt-0.5 rounded-md p-1 text-faint transition-colors hover:bg-raised hover:text-text"
+            className="-mt-0.5 rounded-md p-1 text-faint transition-colors hover:bg-subtle hover:text-text"
           >
             <X size={16} />
           </button>
         </div>
-        <div className={flush ? "min-h-0 flex-1 overflow-hidden" : "px-5 py-4"}>{children}</div>
+        <div className={flush ? "min-h-0 flex-1 overflow-hidden" : "px-6 py-4"}>{children}</div>
         {footer && (
-          <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4">
+          <div className="flex flex-wrap justify-end gap-2 px-6 pt-2 pb-6">
             {footer}
           </div>
         )}
@@ -323,17 +371,23 @@ export function Dialog({
 // Status and feedback
 // ---------------------------------------------------------------------------------
 
-export type Tone = "neutral" | "good" | "warn" | "danger" | "info" | "accent";
-
-const TONE_CLASSES: Record<Tone, string> = {
-  neutral: "border-line-strong text-muted",
-  good: "border-[color-mix(in_oklab,var(--color-good)_40%,transparent)] text-good",
-  warn: "border-[color-mix(in_oklab,var(--color-warn)_40%,transparent)] text-warn",
-  danger: "border-[color-mix(in_oklab,var(--color-danger)_40%,transparent)] text-danger",
-  info: "border-[color-mix(in_oklab,var(--color-info)_40%,transparent)] text-info",
-  accent: "border-[color-mix(in_oklab,var(--color-accent)_40%,transparent)] text-accent",
+const TONE_TEXT: Record<Tone, string> = {
+  neutral: "text-muted",
+  good: "text-good",
+  warn: "text-warn",
+  danger: "text-danger",
+  info: "text-info",
+  accent: "text-accent",
 };
-
+const TONE_SURFACE: Record<Tone, string> = {
+  neutral: "bg-subtle",
+  good: "bg-good-surface",
+  warn: "bg-warn-surface",
+  danger: "bg-danger-surface",
+  info: "bg-info-surface",
+  accent: "bg-accent-surface",
+};
+/** A short state word. Used once per row at most; prose carries everything else. */
 export function Badge({
   tone = "neutral",
   children,
@@ -345,206 +399,203 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]
-        font-medium whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 text-label font-medium whitespace-nowrap
+        ${tone === "accent" ? "bg-accent text-on-accent" : `${TONE_TEXT[tone]} ${TONE_SURFACE[tone]}`} ${className}`}
     >
       {children}
     </span>
   );
 }
 
-/**
- * A meter with the number beside it.
- *
- * The number is what people read; the bar is for comparing several at a glance. Both
- * are present because either alone is weaker — a bar with no value cannot be quoted,
- * and a column of bare numbers cannot be scanned.
- */
-export function Meter({
-  value,
-  max = 100,
-  tone = "accent",
-  label,
-  showValue = true,
-}: {
-  value: number;
-  max?: number;
-  tone?: Tone;
-  label: string;
-  showValue?: boolean;
-}) {
-  const fraction = Math.max(0, Math.min(1, value / max));
-  const fill = {
-    neutral: "var(--color-faint)",
-    good: "var(--color-good)",
-    warn: "var(--color-warn)",
-    danger: "var(--color-danger)",
-    info: "var(--color-info)",
-    accent: "var(--color-accent)",
-  }[tone];
+export type StatusKind = "done" | "running" | "queued" | "failed" | "warning" | "idle";
 
-  return (
-    <div className="flex items-center gap-2.5">
-      <div
-        role="meter"
-        aria-label={label}
-        aria-valuenow={Math.round(value)}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        className="h-1.5 flex-1 overflow-hidden rounded-full bg-sunken"
-      >
-        <div
-          className="h-full rounded-full transition-[width] duration-500 ease-out"
-          style={{ width: `${fraction * 100}%`, background: fill }}
-        />
-      </div>
-      {showValue && (
-        <span className="tnum w-9 shrink-0 text-right font-mono text-[12px] text-muted">
-          {Math.round(value)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** Health as a ring — the one number the whole workspace is oriented around. */
-export function ScoreRing({
-  score,
-  size = 96,
-  label = "Dataset health",
-}: {
-  score: number;
-  size?: number;
-  label?: string;
-}) {
-  const stroke = size > 80 ? 7 : 5;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const tone =
-    score >= 90 ? "var(--color-good)"
-    : score >= 75 ? "var(--color-accent)"
-    : score >= 55 ? "var(--color-warn)"
-    : "var(--color-danger)";
-
-  return (
-    <div
-      className="relative shrink-0"
-      style={{ width: size, height: size }}
-      role="meter"
-      aria-label={label}
-      aria-valuenow={score}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <svg width={size} height={size} className="-rotate-90">
-        <circle
-          cx={size / 2} cy={size / 2} r={radius}
-          fill="none" stroke="var(--color-line)" strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2} cy={size / 2} r={radius}
-          fill="none" stroke={tone} strokeWidth={stroke} strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - Math.max(0, Math.min(100, score)) / 100)}
-          style={{ transition: "stroke-dashoffset 700ms cubic-bezier(0.22,1,0.36,1), stroke 400ms" }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span
-          className="tnum font-mono leading-none font-medium text-text"
-          style={{ fontSize: size > 80 ? 26 : 17 }}
-        >
-          {Math.round(score)}
-        </span>
-        {size > 80 && <span className="mt-1 text-[10px] tracking-wide text-faint">/ 100</span>}
-      </div>
-    </div>
-  );
-}
-
-/** A signed change. Direction is carried by the arrow and the word, not by colour alone. */
-export function Delta({
-  value,
-  suffix = "",
-  invert = false,
-}: {
-  value: number;
-  suffix?: string;
-  invert?: boolean;
-}) {
-  if (value === 0) {
-    return <span className="tnum font-mono text-[12px] text-faint">no change</span>;
+export function StatusIcon({ kind, size = 17, className = "" }: { kind: StatusKind; size?: number; className?: string }) {
+  const shared = { size, "aria-hidden": true } as const;
+  switch (kind) {
+    case "done":
+      return <CheckCircle2 {...shared} className={`shrink-0 text-good ${className}`} />;
+    case "running":
+      return <Loader2 {...shared} className={`spin shrink-0 text-accent ${className}`} />;
+    case "failed":
+      return <XCircle {...shared} className={`shrink-0 text-danger ${className}`} />;
+    case "warning":
+      return <AlertTriangle {...shared} className={`shrink-0 text-warn ${className}`} />;
+    default:
+      return <CircleDashed {...shared} className={`shrink-0 text-faint ${className}`} />;
   }
-  const improved = invert ? value < 0 : value > 0;
+}
+
+export function Status({ kind, children }: { kind: StatusKind; children: ReactNode }) {
   return (
-    <span
-      className={`tnum font-mono text-[12px] ${improved ? "text-good" : "text-danger"}`}
-      title={improved ? "improved" : "worsened"}
-    >
-      {value > 0 ? "▲" : "▼"} {value > 0 ? "+" : ""}
-      {value}
-      {suffix}
+    <span className="whitespace-nowrap">
+      <StatusIcon kind={kind} className="mr-1.5 inline-block align-[-0.15em]" />
+      {children}
     </span>
   );
 }
 
-// ---------------------------------------------------------------------------------
-// Loading and empty states
-// ---------------------------------------------------------------------------------
+/** A message that needs reading: a warning, an error, or a methodological limitation. */
+export function Alert({
+  tone = "info",
+  title,
+  children,
+  action,
+}: {
+  tone?: "info" | "warn" | "danger" | "good" | "neutral";
+  title?: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  const Icon = tone === "danger" ? OctagonAlert : tone === "warn" ? AlertTriangle : tone === "good" ? CheckCircle2 : Info;
+  return (
+    <div
+      role={tone === "danger" ? "alert" : undefined}
+      className={`notice flex flex-wrap gap-x-3 gap-y-3 rounded-panel px-5 py-4 ${TONE_SURFACE[tone]}`}
+    >
+      <Icon size={20} className={`mt-0.5 shrink-0 ${TONE_TEXT[tone]}`} aria-hidden />
+      <div className="min-w-0 flex-1 basis-56 text-table">
+        {title ? <p className="text-body font-semibold text-text">{title}</p> : null}
+        {children ? <div className="max-w-[100ch] text-muted">{children}</div> : null}
+      </div>
+      {action ? <div className="shrink-0 self-center max-sm:pl-8">{action}</div> : null}
+    </div>
+  );
+}
 
-export function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`pulse-soft rounded-md bg-raised ${className}`} />;
+/** A signed change. Direction is a sign and a word as well as a colour. */
+export function Delta({ value, digits = 0, suffix = "" }: { value: number; digits?: number; suffix?: string }) {
+  const rounded = Number(value.toFixed(digits));
+  if (rounded === 0) return <span className="tnum text-faint">{(0).toFixed(digits)}{suffix}</span>;
+  return (
+    <span className={`tnum font-medium ${rounded > 0 ? "text-good" : "text-danger"}`}>
+      {rounded > 0 ? "+" : "−"}
+      {Math.abs(rounded).toFixed(digits)}
+      {suffix}
+      <span className="sr-only">{rounded > 0 ? " (improved)" : " (degraded)"}</span>
+    </span>
+  );
 }
 
 export function Spinner({ size = 14 }: { size?: number }) {
+  return <Loader2 size={size} className="spin shrink-0" aria-hidden />;
+}
+
+export function Loading({ children }: { children: ReactNode }) {
   return (
-    <svg
-      width={size} height={size} viewBox="0 0 24 24"
-      className="spin shrink-0" aria-hidden
-    >
-      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="3" opacity="0.2" />
-      <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-    </svg>
+    <p role="status" className="flex items-center gap-2 py-6 text-table text-muted">
+      <Spinner /> {children}
+    </p>
   );
+}
+
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <div aria-hidden className={`pulse-soft rounded-control bg-subtle ${className}`} />;
 }
 
 export function EmptyState({
-  icon,
   title,
-  description,
+  children,
   action,
 }: {
-  icon?: ReactNode;
   title: string;
-  description: string;
+  children?: ReactNode;
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      {icon && <div className="mb-3 text-faint">{icon}</div>}
-      <p className="font-display text-[16px] font-medium text-text">{title}</p>
-      <p className="mt-1.5 max-w-[42ch] text-[14px] leading-relaxed text-muted">{description}</p>
-      {action && <div className="mt-5">{action}</div>}
+    <div className="px-6 py-12 md:px-10 md:py-16">
+      <p className="font-display text-page font-semibold text-text">{title}</p>
+      {children ? <div className="mt-2 max-w-[56ch] text-[17px] leading-[1.5] text-muted">{children}</div> : null}
+      {action ? <div className="mt-6 flex flex-wrap gap-2.5">{action}</div> : null}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------------
-// Layout helpers
+// Layout
 // ---------------------------------------------------------------------------------
 
-export function PanelHeading({
-  children,
+/** A titled region. Hierarchy comes from the heading; `framed` adds a surface only
+ *  where the content is a chart or a table that needs one. */
+export function Section({
+  title,
   aside,
+  note,
+  children,
+  framed = false,
+  className = "",
 }: {
-  children: ReactNode;
+  title: ReactNode;
   aside?: ReactNode;
+  /** One line under the heading: scope, units, or what the figure measures. */
+  note?: ReactNode;
+  children: ReactNode;
+  framed?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line px-3.5">
-      <h2 className="font-display text-[11px] tracking-[0.13em] text-faint uppercase">{children}</h2>
-      {aside}
+    <section className={`min-w-0 ${framed ? "panel p-5 md:p-7" : ""} ${className}`}>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h2 className="font-display text-[26px] leading-[30px] font-semibold tracking-[-0.01em] text-text">{title}</h2>
+          {note ? <p className="mt-1.5 max-w-[80ch] text-table text-muted">{note}</p> : null}
+        </div>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function SubHeading({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="mb-2.5 flex items-baseline justify-between gap-3">
+      <h3 className="text-body font-semibold text-text">{children}</h3>
+      {aside ? <span className="text-label text-faint">{aside}</span> : null}
     </div>
+  );
+}
+
+export type MetricItem = { label: ReactNode; value: ReactNode; note?: ReactNode; tone?: Tone };
+
+/** The headline numbers of a screen, set large on the page rather than boxed. */
+export function MetricStrip({ items }: { items: MetricItem[] }) {
+  return (
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-8">
+      {items.map((item, index) => (
+        <div
+          key={index}
+          className="min-w-0"
+        >
+          <dt className="text-table text-muted">{item.label}</dt>
+          <dd className={`tnum mt-1 font-display text-metric max-sm:text-[24px] max-sm:leading-[30px] font-semibold tracking-[-0.02em] [overflow-wrap:anywhere] ${item.tone ? TONE_TEXT[item.tone] : "text-text"}`}>
+            {item.value}
+          </dd>
+          {item.note ? <dd className="mt-1 text-label text-faint">{item.note}</dd> : null}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function KeyValues({
+  items,
+  columns = 1,
+}: {
+  items: { label: ReactNode; value: ReactNode; note?: ReactNode }[];
+  columns?: 1 | 2;
+}) {
+  return (
+    <dl className={columns === 2 ? "grid gap-x-6 sm:grid-cols-2" : ""}>
+      {items.map((item, index) => (
+        <div key={index} className="border-b border-line py-2.5 last:border-b-0">
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="text-table text-muted">{item.label}</dt>
+            <dd className="tnum min-w-0 text-right text-table font-medium break-words text-text">{item.value}</dd>
+          </div>
+          {item.note ? <dd className="text-label text-faint">{item.note}</dd> : null}
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -560,25 +611,30 @@ export function Tabs<T extends string>({
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="flex items-center gap-0.5">
-      {options.map((option) => {
+    <div role="tablist" aria-label={label} className="flex gap-7 overflow-x-auto border-b border-line">
+      {options.map((option, index) => {
         const active = option.value === value;
         return (
           <button
             key={option.value}
+            type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
-            className={`relative rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors
-              ${active ? "text-text" : "text-muted hover:text-text"}`}
+            onKeyDown={(event) => {
+              const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+              if (!step) return;
+              event.preventDefault();
+              const next = (index + step + options.length) % options.length;
+              onChange(options[next].value);
+              (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+            }}
+            className={`-mb-px shrink-0 border-b-[3px] pt-1 pb-3 text-[17px] font-semibold transition-colors
+              ${active ? "border-accent text-text" : "border-transparent text-muted hover:text-text"}`}
           >
             {option.label}
-            {option.count !== undefined && (
-              <span className="tnum ml-1.5 font-mono text-[11px] text-faint">{option.count}</span>
-            )}
-            {active && (
-              <span className="absolute inset-x-2 -bottom-px h-px bg-accent" aria-hidden />
-            )}
+            {option.count !== undefined ? <span className="tnum ml-1.5 text-faint">{option.count}</span> : null}
           </button>
         );
       })}
@@ -586,47 +642,38 @@ export function Tabs<T extends string>({
   );
 }
 
-/** A label/value row, used wherever facts are listed. */
-export function Fact({
-  label,
-  value,
-  mono = true,
-}: {
-  label: string;
-  value: ReactNode;
-  mono?: boolean;
-}) {
+/** Supplementary detail only: logs, formulas, hashes. Never primary evidence. */
+export function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1">
-      <span className="text-[13px] text-muted">{label}</span>
-      <span className={`tnum text-[13px] text-text ${mono ? "font-mono" : ""}`}>{value}</span>
-    </div>
+    <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-1 text-table text-muted hover:text-text">
+        <ChevronRight size={14} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+        {summary}
+      </summary>
+      <div className="mt-2 pl-[18px]">{children}</div>
+    </details>
   );
 }
 
-/**
- * A disclosure that keeps its contents out of the tab order while closed.
- *
- * Built on `<details>` rather than state so it works without JavaScript having
- * hydrated, and so the browser's own find-in-page can open it.
- */
-export function Disclosure({
-  summary,
+/** Sort control for a column heading. */
+export function SortHeader({
+  active,
+  descending,
+  onClick,
   children,
-  defaultOpen = false,
 }: {
-  summary: ReactNode;
+  active: boolean;
+  descending: boolean;
+  onClick: () => void;
   children: ReactNode;
-  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
   return (
-    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer list-none text-[13px] text-muted transition-colors hover:text-text">
-        {summary}
-      </summary>
-      <div className="fade mt-2">{children}</div>
-    </details>
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-1 font-semibold hover:text-accent">
+      {children}
+      <span aria-hidden className={`text-[10px] ${active ? "text-accent" : "text-line-strong"}`}>
+        {active ? (descending ? "▼" : "▲") : "▲"}
+      </span>
+    </button>
   );
 }
 
@@ -748,8 +795,8 @@ export function Tooltip({
             id={id}
             role="tooltip"
             style={{ left: box.left, top: box.top }}
-            className="fade pointer-events-none fixed z-[60] max-w-[280px] rounded-lg border
-              border-line-strong bg-raised px-3 py-2 text-meta leading-relaxed text-text shadow-2xl"
+            className="pointer-events-none fixed z-[60] max-w-[300px] rounded-control border
+              border-line-strong bg-surface px-3 py-2 text-label text-text shadow-md"
           >
             {content}
           </div>,

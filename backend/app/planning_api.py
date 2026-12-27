@@ -801,9 +801,10 @@ def read_models(run_id: str, session: Session = Depends(get_session)) -> Any:
 def read_explanation(run_id: str, session: Session = Depends(get_session)) -> Any:
     """The stored explanation of the top model.
 
-    The payload names its own method (``shap_tree``, ``shap_linear`` or
-    ``permutation``) and carries an ``is_shap`` boolean, so a caller cannot render a
-    SHAP heading over permutation importances.
+    The payload names its own method and carries an ``is_shap`` boolean, so a caller
+    cannot render a SHAP heading over permutation importances. ``explanation_version`` 2
+    explains individual held-out rows (``examples``) as well as columns; a result stored
+    before it has no version and only the ranked ``features``.
     """
     run = _get_run(run_id, session)
     payload = results.stored_results(run, "explain")
@@ -886,7 +887,7 @@ def _bundle_readme(run: Run, models: dict[str, Any] | None, explain: dict[str, A
     if explain and explain.get("status") == "succeeded":
         lines += [
             "",
-            "explanation.json   global feature importance for the winning model",
+            "explanation.json   how the winning model uses each column, with example rows",
             "",
             "Explanation",
             "-" * 48,

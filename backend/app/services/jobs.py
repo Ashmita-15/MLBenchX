@@ -106,7 +106,7 @@ def scratch_key(job_id: str, family: str, kind: str) -> str:
 def put_fitted(job_id: str, family: str, model: Any, frame: pd.DataFrame | None) -> dict[str, str]:
     """Store one family's fitted estimator, and the rows it was fitted on.
 
-    The frame goes with the model because SHAP needs a background sample, and the right
+    The frame goes with the model because the explanation needs a background sample, and the right
     background is the data this estimator actually saw — which, for a family that was
     capped and subsampled, is not the full training fold.
     """

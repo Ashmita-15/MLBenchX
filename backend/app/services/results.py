@@ -38,6 +38,7 @@ from app.config import SEED
 from app.db import Run
 from app.services import explainability, training
 from app.services.families import label as family_label
+from app.services.originals import original_rows
 from app.services.planning import ARTIFACT_NAMES, artifact_key
 from app.services import reuse
 from app.storage import get_storage
@@ -113,6 +114,8 @@ def persist_results(
             y_test,
             background=report.fit_frames.get(report.best_family, X_train),
             seed=run.seed or SEED,
+            sources=(run.feature_schema or {}).get("feature_sources"),
+            originals=original_rows(session, run, y_test),
         )
     else:
         explanation = {

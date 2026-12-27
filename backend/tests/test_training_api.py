@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.ingest import read_upload
 
 SAMPLE = Path(__file__).resolve().parent.parent / "app" / "sample" / "campus_records.csv"
 
@@ -106,7 +107,7 @@ def test_the_explanation_names_its_own_method(client: TestClient, trained_run: d
 
     body = response.json()
     assert body["status"] == "succeeded"
-    assert body["method"] in {"shap_tree", "shap_linear", "permutation"}
+    assert body["method"] in {"shap_exact", "shap_sampled", "permutation"}
     assert isinstance(body["is_shap"], bool)
     # The one rule that must never break.
     if not body["is_shap"]:
@@ -114,6 +115,39 @@ def test_the_explanation_names_its_own_method(client: TestClient, trained_run: d
     else:
         assert "SHAP" in body["method_label"]
     assert body["features"]
+
+
+def test_the_explanation_opens_on_real_rows_of_the_upload(
+    client: TestClient, trained_run: dict
+) -> None:
+    """The sample has duplicate rows, so fold labels and table rows do not line up.
+
+    Walking back has to land on the right row anyway, for every value shown.
+    """
+    body = client.get(f"/api/runs/{trained_run['run_id']}/explanation").json()
+    table = read_upload(SAMPLE.read_bytes(), SAMPLE.name).frame
+
+    assert body["explanation_version"] == 2
+    assert body["original_values"] is True
+    assert body["examples"]
+    for example in body["examples"]:
+        row = table.iloc[example["row"] - 1]
+        assert bool(row["has_backlog"]) == bool(example["actual"])
+        for piece in example["columns"]:
+            stored = row[piece["column"]]
+            if isinstance(piece["value"], (int, float)) and not isinstance(piece["value"], bool):
+                assert float(stored) == pytest.approx(piece["value"])
+        total = example["base"] + sum(piece["push"] for piece in example["columns"])
+        assert total == pytest.approx(example["output"], abs=1e-5)
+
+
+def test_the_job_says_how_the_model_was_explained(client: TestClient, trained_run: dict) -> None:
+    from app.db import SessionLocal, TrainingEvent
+
+    with SessionLocal() as session:
+        events = [row.event for row in session.query(TrainingEvent).all()]
+    closing = [e for e in events if e["phase"] == "explain" and e["state"] == "finished"]
+    assert closing and closing[-1]["evidence"]["examples"] > 0
 
 
 def test_the_leaderboard_survives_a_reload(client: TestClient, trained_run: dict) -> None:

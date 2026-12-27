@@ -69,25 +69,25 @@ export function describeDimension(dimension: HealthDimension): DimensionEvidence
       const total = asNumber(f.total_cells);
       if (missing != null && total != null) {
         facts.push({
-          label: "Blank cells",
+          label: "Missing cells",
           value: `${count(missing)} of ${count(total)}`,
           meaning:
             missing > 0
-              ? `${pct(missing / Math.max(total, 1))} of every cell in the file is empty.`
+              ? `${pct(missing / Math.max(total, 1))} of all cells in the file are missing.`
               : undefined,
         });
       }
       const withGaps = asNumber(f.columns_with_gaps);
-      if (withGaps != null) facts.push({ label: "Columns with gaps", value: count(withGaps) });
+      if (withGaps != null) facts.push({ label: "Columns with missing values", value: count(withGaps) });
 
       const worst = Array.isArray(f.worst_columns) ? f.worst_columns : [];
       if (worst.length) {
-        columnsHeading = "Emptiest columns";
+        columnsHeading = "Highest missing rates";
         for (const entry of worst) {
           const row = asRecord(entry);
           const rate = asNumber(row.missing_rate);
           if (typeof row.column === "string" && rate != null) {
-            columns.push({ column: row.column, detail: `${pct(rate)} blank` });
+            columns.push({ column: row.column, detail: `${pct(rate)} missing` });
           }
         }
         notes.push(
@@ -102,7 +102,7 @@ export function describeDimension(dimension: HealthDimension): DimensionEvidence
       const checked = asNumber(f.checked_columns);
       if (outliers != null) {
         facts.push({
-          label: "Values outside the usual range",
+          label: "Outlying values",
           value: count(outliers),
           term: "outlier",
           meaning:
@@ -235,7 +235,7 @@ export function describeDimension(dimension: HealthDimension): DimensionEvidence
       const heavy = asRecord(f.heavily_skewed);
       const entries = Object.entries(skew);
       if (entries.length) {
-        columnsHeading = "How lopsided each column is";
+        columnsHeading = "Skewness by column";
         for (const [column, value] of entries) {
           const n = asNumber(value);
           if (n == null) continue;
@@ -305,7 +305,7 @@ export function describeDimension(dimension: HealthDimension): DimensionEvidence
           const correlation = asNumber(row.correlation);
           if (typeof row.column === "string") {
             notes.push(
-              `${row.column} tracks the target${correlation != null ? ` at ${correlation.toFixed(2)}` : ""}. A column that close to the answer is usually a copy of it, recorded after the fact — check whether it would exist at prediction time.`,
+              `${row.column} tracks the target${correlation != null ? ` at ${correlation.toFixed(2)}` : ""}. A column that close to the target is usually derived from it, recorded after the fact — check whether it would exist at prediction time.`,
             );
           }
         }

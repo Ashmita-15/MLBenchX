@@ -337,8 +337,18 @@ export type DatasetSummary = {
   n_rows: number;
   n_columns: number;
   size_bytes: number;
+  /** The ingest check, computed as the file is read. It is a different measurement from
+   *  the six-dimension health score a workspace reports; never show one as the other. */
   health_score: number;
   created_at: string;
+};
+
+export type DatasetDetail = DatasetSummary & {
+  encoding: string;
+  delimiter: string;
+  /** What ingestion repaired, in the server's own sentences. */
+  cleaning: string[];
+  columns: string[];
 };
 
 // ---------------------------------------------------------------------------------
@@ -580,6 +590,9 @@ export type RunChecks = {
     verdict: string;
     note: string;
   } | null;
+  /** The health assessment recorded when the run finished. Absent on runs executed
+   *  before it was recorded. */
+  health?: Pick<PlanHealthPreview, "before" | "after" | "comparison"> | null;
 };
 
 /**
@@ -628,6 +641,7 @@ export type ModelRow = {
   cv_feasible?: boolean;
   cv_reason?: string;
   cv_failed_folds?: number;
+  cv_ms?: number;
   /** False throughout, and shown rather than hidden: the column transformations were
    *  fitted once on the whole training partition by the preprocessing stage, so folds
    *  share them. See `services/evaluation.py`. */
@@ -750,23 +764,76 @@ export type Leaderboard = {
   };
 };
 
+/** A value as the uploaded table holds it. A blank is null. */
+export type TableValue = string | number | boolean | null;
+
+/** One column's part in one prediction. `value` is missing when the original row could
+ *  not be matched, and `prepared` then holds what the model was given. */
+export type ExplainedColumn = {
+  column: string;
+  push: number;
+  /** Standard error, when the contributions were estimated rather than exact. */
+  error?: number;
+  value?: TableValue;
+  /** What a blank was filled with. */
+  filled?: number;
+  prepared?: Record<string, number>;
+};
+
+/** One held-out row taken apart: `base` plus every `push` is `output`. */
+export type ExplainedRow = {
+  rule: "typical" | "closest" | "mistake";
+  /** Row number in the uploaded table, from 1. */
+  row: number | null;
+  predicted: TableValue;
+  actual: TableValue;
+  /** Null for regression, where a prediction is near or far rather than right. */
+  correct: boolean | null;
+  /** The class whose probability or score is `output`. */
+  explained: TableValue;
+  base: number;
+  output: number;
+  columns: ExplainedColumn[];
+};
+
+export type ColumnEffect = { label: string; rows: number; push: number[] };
+
+/** Version 2 of the stored explanation, present only when SHAP values were computed. */
+export type ShapDetail = {
+  exact: boolean;
+  pairs: number | null;
+  output: {
+    /** A score is an SVM's decision value and is never a probability. */
+    kind: "probability" | "score" | "value";
+    classes: TableValue[];
+    /** The classes that `push` arrays are ordered by. Empty for regression. */
+    outputs: TableValue[];
+    threshold: number | null;
+  };
+  background: { rows: number; available: number; seed: number; base: number[] };
+  original_values: boolean;
+  examples: ExplainedRow[];
+  columns: { column: string; features: string[]; mean_abs: number; permutation: number; effects: ColumnEffect[] }[];
+  overview: { rows: number; columns: { column: string; values: TableValue[] | null; push: number[][] }[] };
+};
+
 /**
- * The winning model's global explanation.
+ * How the winning model uses its columns.
  *
  * `is_shap` exists so the interface cannot print a SHAP heading over permutation
  * importances. Read it, not `method`, when choosing wording.
  */
 export type Explanation = {
   status: "succeeded" | "failed" | "unavailable";
+  /** Absent on results stored before individual rows were explained. */
+  explanation_version?: number;
   family?: string;
   label?: string;
   reason?: string;
-  method: "shap_tree" | "shap_linear" | "permutation" | null;
+  method: "shap_exact" | "shap_sampled" | "shap_tree" | "shap_linear" | "permutation" | null;
   is_shap: boolean;
   method_label?: string;
   explainer?: string;
-  shap_available?: boolean;
-  shap_version?: string | null;
   fallback_reason?: string | null;
   n_rows_used?: number;
   n_rows_available?: number;
@@ -774,7 +841,9 @@ export type Explanation = {
   sampling_note?: string;
   n_features?: number;
   features?: { feature: string; value: number }[];
-};
+  permutation?: { metric: string; rows: number; repeats: number };
+  seconds?: number;
+} & Partial<ShapDetail>;
 
 export type Recommendation = {
   run_id: string;
@@ -869,12 +938,15 @@ export type ColumnProfile = {
   excluded_reason: string | null;
 };
 
+export type CorrelatedPair = { columns?: string[]; a?: string; b?: string; correlation: number };
+
 export type DatasetProfile = {
   dataset_id: string;
   n_rows: number;
   n_columns: number;
   duplicate_rows: number;
   columns: ColumnProfile[];
+  correlated_pairs?: CorrelatedPair[];
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -956,7 +1028,10 @@ export const api = {
     });
   },
 
-  listDatasets: () => request<DatasetSummary[]>("/api/datasets"),
+  /** The route returns 50 unless asked, which silently hid older uploads. 200 is its cap. */
+  listDatasets: () => request<DatasetSummary[]>("/api/datasets?limit=200"),
+
+  readDataset: (datasetId: string) => request<DatasetDetail>(`/api/datasets/${datasetId}`),
 
   // --- the plan and the run ---------------------------------------------------------
 
@@ -1003,7 +1078,7 @@ export const api = {
    * Queue a run of this plan. Resolves as soon as the run row exists and the work is
    * queued — with a run whose status is `queued`, not a finished one. Watch the
    * progress stream for the narration and re-read the run with `readRun` when it is
-   * over; `PlanReview.execute` is the worked example.
+   * over; `ExperimentProvider` is the worked example.
    */
   runPlan: (planId: string, stream?: string) =>
     request<Run>(`/api/plans/${planId}/run`, {

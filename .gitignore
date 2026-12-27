@@ -38,4 +38,4 @@ project_report
 # committable, so it is ignored whether or not anything reads it.
 .env
 .env.*
-.env.example
+!.env.example

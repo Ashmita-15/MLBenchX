@@ -71,14 +71,14 @@ export function headline(step: StepView, totalRows: number): string | null {
     case "data_types": {
       const text = f.text_numeric_columns ?? 0;
       return text > 0
-        ? `${plural(text, "column")} hold numbers written as text, and will be converted`
-        : "No column holds numbers written as text";
+        ? `${plural(text, "column")} stored as text will be converted to numbers`
+        : "No numeric column is stored as text";
     }
 
     case "missing_values": {
       const rows = f.rows_affected ?? 0;
       if ((f.values_affected ?? 0) === 0 || rows === 0) return null;
-      return `${count(rows)} of ${count(totalRows)} rows have at least one gap — what dropping them instead would cost`;
+      return `${count(rows)} of ${count(totalRows)} rows have at least one missing value`;
     }
 
     case "duplicates": {
@@ -103,7 +103,7 @@ export function headline(step: StepView, totalRows: number): string | null {
       const sorted = [...widths].sort((a, b) => b[1] - a[1]);
       const [wide, wideN] = sorted[0];
       const [narrow, narrowN] = sorted[sorted.length - 1];
-      return `${wide} has ${count(wideN)} distinct values, ${narrow} has ${count(narrowN)} — which is what decides how each is encoded`;
+      return `${wide} has ${count(wideN)} distinct values, ${narrow} has ${count(narrowN)}`;
     }
 
     case "scaling": {
@@ -111,7 +111,7 @@ export function headline(step: StepView, totalRows: number): string | null {
       if (disparity == null || disparity <= 1.5 || !f.widest_column || !f.narrowest_column) {
         return null;
       }
-      return `${f.widest_column} spreads ${disparity}× wider than ${f.narrowest_column}`;
+      return `${f.widest_column} has ${disparity}× the spread of ${f.narrowest_column}`;
     }
 
     case "feature_selection": {
@@ -119,13 +119,13 @@ export function headline(step: StepView, totalRows: number): string | null {
       const redundant = f.redundant_pairs ?? [];
       if (!constant.length && !redundant.length) return null;
       const parts: string[] = [];
-      if (constant.length) parts.push(`${constant.slice(0, 3).join(", ")} never change`);
+      if (constant.length) parts.push(`${constant.slice(0, 3).join(", ")} constant`);
       if (redundant.length) {
         parts.push(
           `${redundant
             .slice(0, 2)
             .map((pair) => pair.join(" ≈ "))
-            .join(", ")} carry nearly the same information`,
+            .join(", ")} are nearly redundant`,
         );
       }
       return parts.join("; ");
@@ -163,7 +163,7 @@ export function describeStep(step: StepView): StepFact[] {
         value: count(f.text_numeric_columns ?? 0),
         meaning:
           (f.text_numeric_columns ?? 0) > 0
-            ? "These convert to real numbers, and only when every non-blank value in the column converts cleanly."
+            ? "These convert to real numbers, and only when every non-missing value in the column converts cleanly."
             : "Nothing in this file is a number trapped in a text column.",
       });
       break;
@@ -172,11 +172,11 @@ export function describeStep(step: StepView): StepFact[] {
       out.push({
         label: "Blank cells",
         value: count(f.values_affected ?? 0),
-        meaning: "Most models refuse to train on a blank, so the choice is to fill them or lose those rows.",
+        meaning: "Most models cannot be fitted with missing values, so they are imputed or the rows are removed.",
         term: "imputation",
       });
       out.push({
-        label: "Columns with gaps",
+        label: "Columns with missing values",
         value: count(f.columns_affected ?? 0),
       });
       out.push({
@@ -224,7 +224,7 @@ export function describeStep(step: StepView): StepFact[] {
       out.push({
         label: "Values to convert",
         value: count(f.values_affected ?? 0),
-        meaning: "Every non-blank cell in those columns.",
+        meaning: "Every non-missing cell in those columns.",
       });
       if (f.columns_created != null) {
         // `columns_created` sums the widths of the columns that qualify for one-hot, so
@@ -302,7 +302,7 @@ export function describeStep(step: StepView): StepFact[] {
 export function perColumnLegend(id: StepId): PerColumnLegend | null {
   switch (id) {
     case "missing_values":
-      return { heading: "Blank cells, by column", unit: "blank cell" };
+      return { heading: "Missing cells by column", unit: "missing cell" };
     case "outliers":
       return { heading: "Values outside the usual range, by column", unit: "value", term: "outlier" };
     case "encoding":

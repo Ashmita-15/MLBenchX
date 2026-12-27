@@ -135,6 +135,7 @@ __all__ = [
     "BROKER_URL",
     "RESULT_BACKEND",
     "CELERY_TASK_TIME_LIMIT",
+    "EXPLAIN_BUDGET_SECONDS",
     "EXECUTION_TIMEOUT_SECONDS",
     "EXECUTION_CPU_SECONDS",
     "EXECUTION_MEMORY_BYTES",
@@ -628,6 +629,12 @@ RESULT_BACKEND = _str("RESULT_BACKEND", "redis://localhost:6379/1")
 #: timeout for that family; the other five still finish and the leaderboard still shows
 #: six rows.
 CELERY_TASK_TIME_LIMIT = _int("CELERY_TASK_TIME_LIMIT", 900)
+
+#: How long explaining the winning model may take, in seconds. It is a target rather than
+#: a kill switch: the work is sized to it before it starts, from a measured prediction
+#: speed, and the overview stops adding rows when it runs out. The example rows are always
+#: finished, because they are what the page opens on.
+EXPLAIN_BUDGET_SECONDS = _int("EXPLAIN_BUDGET_SECONDS", 30)
 
 
 # --------------------------------------------------------------------------------------

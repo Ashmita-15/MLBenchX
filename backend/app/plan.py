@@ -287,6 +287,20 @@ def _rare_categories(series: pd.Series, rate: float) -> list[str]:
     return [str(value) for value, share in counts.items() if share < rate]
 
 
+def kept_rows(df: pd.DataFrame, target: str) -> tuple[np.ndarray, int, int]:
+    """Which rows survive preparation: their positions, and how many went and why.
+
+    Returns ``(positions, blank_targets, duplicates)``. :func:`prepare` renumbers the
+    rows it keeps, so a row label in a stored fold is a position in *this* array and not
+    a row of the table the user uploaded. Anything that has to walk back from a fold to
+    the original table asks here rather than repeating the two repairs.
+    """
+    present = df[target].notna().to_numpy()
+    repeated = df[present].duplicated().to_numpy()
+    positions = np.flatnonzero(present)[~repeated]
+    return positions, int((~present).sum()), int(repeated.sum())
+
+
 def prepare(df: pd.DataFrame, target: str) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """The stateless repairs that must happen before the split, and their record.
 
@@ -303,9 +317,11 @@ def prepare(df: pd.DataFrame, target: str) -> tuple[pd.DataFrame, list[dict[str,
     """
     records: list[dict[str, Any]] = []
 
-    blank_targets = int(df[target].isna().sum())
+    rows, blank_targets, duplicates = kept_rows(df, target)
+    if blank_targets or duplicates:
+        df = df.iloc[rows].reset_index(drop=True)
+
     if blank_targets:
-        df = df[df[target].notna()].reset_index(drop=True)
         records.append({
             "kind": "blank_targets_removed",
             "severity": "info",
@@ -317,9 +333,7 @@ def prepare(df: pd.DataFrame, target: str) -> tuple[pd.DataFrame, list[dict[str,
             "count": blank_targets,
         })
 
-    duplicates = int(df.duplicated().sum())
     if duplicates:
-        df = df.drop_duplicates().reset_index(drop=True)
         records.append({
             "kind": "duplicates_removed",
             "severity": "info",

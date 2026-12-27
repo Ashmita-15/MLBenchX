@@ -1,32 +1,13 @@
-# React + TypeScript + Vite
+# ML-BenchX web app
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The React and TypeScript interface for ML-BenchX. Setup instructions are in the [main README](../README.md#getting-started).
 
-Currently, two official plugins are available:
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the development server on port 5173 |
+| `npm run typecheck` | Check types |
+| `npm run lint` | Run Oxlint |
+| `npm run build` | Create a production build in `dist/` |
+| `npm run preview` | Serve the production build on port 4173 |
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Both servers forward `/api` to `http://127.0.0.1:8000`, so the API must be running.

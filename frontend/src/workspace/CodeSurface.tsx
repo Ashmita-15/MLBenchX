@@ -21,9 +21,10 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Database, ExternalLink, X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import type { CompileError, Workspace as WorkspaceState } from "../api";
 import { Badge, Button, Dialog, Spinner } from "../components/ui";
+import { Brand } from "../shell/Brand";
 import { CodePanel } from "./CodePanel";
 import { useWorkspaceSession } from "./useWorkspaceSession";
 
@@ -61,8 +62,8 @@ export function CodeDialog({
       width="max-w-[min(1180px,94vw)]"
       title={
         <span className="flex items-center gap-2">
-          <span>Modify the pipeline code</span>
-          <span className="font-mono text-[12px] font-normal text-faint">
+          <span>Edit pipeline code</span>
+          <span className="font-mono text-label font-normal text-faint">
             {workspace.dataset.filename}
           </span>
         </span>
@@ -72,13 +73,13 @@ export function CodeDialog({
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5">
           <button
             onClick={onPopOut}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] text-muted
-              transition-colors hover:bg-raised hover:text-text"
+            className="flex items-center gap-1.5 rounded-control px-2 py-1 text-label text-muted
+              transition-colors hover:bg-subtle hover:text-text"
           >
             <ExternalLink size={11} /> Open in its own window
           </button>
-          <span className="ml-auto font-mono text-[11px] text-faint">
-            changes here reach the workspace as you make them
+          <span className="ml-auto text-label text-faint">
+            Changes save as you type
           </span>
         </div>
         <div className="min-h-0 flex-1">
@@ -111,7 +112,7 @@ export function CodeWindow({ datasetId }: { datasetId: string }) {
   useEffect(() => {
     if (!workspace) return;
     const previous = document.title;
-    document.title = `${workspace.dataset.filename} — pipeline.py`;
+    document.title = `${workspace.dataset.filename}: pipeline.py`;
     return () => {
       document.title = previous;
     };
@@ -128,41 +129,38 @@ export function CodeWindow({ datasetId }: { datasetId: string }) {
 
   if (loadError && !workspace) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-void px-6 text-center">
-        <p className="max-w-[46ch] text-[15px] text-text">{loadError}</p>
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-canvas px-6 text-center">
+        <p className="max-w-[46ch] text-body text-text">{loadError}</p>
       </div>
     );
   }
 
   if (!workspace) {
     return (
-      <div className="flex h-screen items-center justify-center gap-2.5 bg-void">
+      <div className="flex h-screen items-center justify-center gap-2.5 bg-canvas">
         <Spinner size={16} />
-        <span className="text-[14px] text-muted">Opening the code…</span>
+        <span className="text-body text-muted">Opening the code…</span>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-void">
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3">
-        <span className="font-display text-[13px] font-semibold tracking-tight text-text">
-          ML<span className="text-accent">·</span>BenchX
-        </span>
+        <Brand />
         <div className="mx-0.5 h-4 w-px bg-line" />
-        <Database size={12} className="shrink-0 text-faint" />
-        <span className="truncate font-mono text-[12.5px] text-text">
+        <span className="truncate font-mono text-table text-text">
           {workspace.dataset.filename}
         </span>
 
         {workspace.has_uncompiled_changes && (
           <Badge tone="warn" className="shrink-0">
-            <span className="h-1 w-1 rounded-full bg-warn" /> uncompiled changes
+            Not compiled
           </Badge>
         )}
 
-        <span className="ml-auto hidden font-mono text-[11px] text-faint sm:inline">
-          synced with the workspace
+        <span className="ml-auto hidden text-label text-faint sm:inline">
+          Synced with the pipeline editor
         </span>
 
         {opener && (

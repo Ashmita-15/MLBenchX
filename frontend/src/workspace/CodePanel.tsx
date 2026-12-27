@@ -18,53 +18,76 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Editor, { type Monaco } from "@monaco-editor/react";
+import Editor, { DiffEditor, type Monaco } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import {
   Check,
   Copy,
   Download,
-  FileCode2,
   GitCompare,
   Play,
   RotateCcw,
   Search,
   WrapText,
 } from "lucide-react";
-import type { CompileError, Workspace } from "../api";
-import { Badge, Button, Spinner } from "../components/ui";
+import { api, type CompileError, type Workspace } from "../api";
+import { Badge, Button, IconButton, Spinner } from "../components/ui";
 
 /** Our palette, handed to Monaco so the editor is part of the app rather than a guest. */
 function defineTheme(monaco: Monaco) {
   monaco.editor.defineTheme("mlbenchx", {
-    base: "vs-dark",
+    base: "vs",
     inherit: true,
     rules: [
-      { token: "comment", foreground: "565e6e", fontStyle: "italic" },
-      { token: "string", foreground: "4ba97a" },
-      { token: "number", foreground: "3dd6c4" },
-      { token: "keyword", foreground: "6f8fd6" },
-      { token: "identifier", foreground: "e8ecf2" },
-      { token: "type", foreground: "e0a33c" },
+      { token: "comment", foreground: "686b73" },
+      { token: "string", foreground: "1b7444" },
+      { token: "number", foreground: "875500" },
+      { token: "keyword", foreground: "3b4fc4" },
     ],
     colors: {
-      "editor.background": "#0a0c0f",
-      "editor.foreground": "#e8ecf2",
-      "editorLineNumber.foreground": "#3a4150",
-      "editorLineNumber.activeForeground": "#8b93a3",
-      "editor.selectionBackground": "#1d7a7055",
-      "editor.lineHighlightBackground": "#14171d",
-      "editorCursor.foreground": "#3dd6c4",
-      "editorIndentGuide.background1": "#1f242e",
-      "editorGutter.background": "#0a0c0f",
-      "editorWidget.background": "#14171d",
-      "editorWidget.border": "#2b323f",
-      "input.background": "#0a0c0f",
-      "editorError.foreground": "#e2685f",
-      "scrollbarSlider.background": "#2b323f88",
-      "scrollbarSlider.hoverBackground": "#565e6e88",
+      "editor.background": "#ffffff",
+      "editor.foreground": "#1d1e21",
+      "editorLineNumber.foreground": "#686b73",
+      "editorLineNumber.activeForeground": "#1d1e21",
+      "editor.lineHighlightBackground": "#f8f8f6",
+      "editor.selectionBackground": "#d5dbf5",
+      "editorCursor.foreground": "#3b4fc4",
+      "editorWidget.background": "#ffffff",
+      "editorWidget.border": "#cbcbc4",
+      "editorError.foreground": "#b3261e",
     },
   });
+}
+
+/** The generated script beside the edited one. The wrapper disposes the text models before
+ *  the editor showing them, which Monaco reports as an error, so they are kept here and
+ *  released once the editor has gone. */
+function CodeDiff({ original, modified }: { original: string; modified: string }) {
+  const models = useRef<{ dispose: () => void }[]>([]);
+  useEffect(
+    () => () => {
+      const held = models.current;
+      window.setTimeout(() => held.forEach((model) => model.dispose()), 0);
+    },
+    [],
+  );
+  return (
+    <DiffEditor
+      height="100%"
+      language="python"
+      theme="mlbenchx"
+      original={original}
+      modified={modified}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
+      beforeMount={defineTheme}
+      onMount={(diff) => {
+        const pair = diff.getModel();
+        models.current = pair ? [pair.original, pair.modified] : [];
+      }}
+      options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, automaticLayout: true }}
+    />
+  );
 }
 
 export function CodePanel({
@@ -179,103 +202,28 @@ export function CodePanel({
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      {/* ------------------------------------------------------------ toolbar */}
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
-        <FileCode2 size={13} className="shrink-0 text-muted" />
-        <span className="font-mono text-[12.5px] text-text">pipeline.py</span>
-
-        {workspace.code_is_edited ? (
-          <Badge tone="warn">edited by you</Badge>
-        ) : (
-          <Badge tone="neutral">generated</Badge>
-        )}
-
-        <span className="ml-1 flex items-center gap-1.5 font-mono text-[11px] text-faint">
-          {saved ? (
-            <>
-              <span className="h-1 w-1 rounded-full bg-good" /> saved
-            </>
-          ) : (
-            <>
-              <span className="h-1 w-1 rounded-full bg-warn" /> unsaved
-            </>
-          )}
-        </span>
-
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5">
+        <span className="font-mono text-table font-medium">pipeline.py</span>
+        <Badge tone={workspace.code_is_edited ? "warn" : "neutral"}>{workspace.code_is_edited ? "Edited" : "Generated"}</Badge>
+        <span className={`text-label ${saved ? "text-faint" : "text-warn"}`} role="status">{saved ? "Saved" : "Unsaved"}</span>
         <div className="ml-auto flex items-center gap-0.5">
-          <button
-            onClick={() => editorRef.current?.getAction("actions.find")?.run()}
-            title="Find and replace (⌘F)"
-            aria-label="Find and replace"
-            className="rounded-md p-1.5 text-muted transition-colors hover:bg-raised hover:text-text"
-          >
-            <Search size={13} />
-          </button>
-          <button
-            onClick={() => setWrap((was) => !was)}
-            title={wrap ? "Stop wrapping lines" : "Wrap long lines"}
-            aria-label="Toggle line wrapping"
-            aria-pressed={wrap}
-            className={`rounded-md p-1.5 transition-colors hover:bg-raised ${
-              wrap ? "text-accent" : "text-muted hover:text-text"
-            }`}
-          >
-            <WrapText size={13} />
-          </button>
-          <button
-            onClick={() => setShowDiff((was) => !was)}
-            disabled={!workspace.code_is_edited}
-            title="Compare with the generated version"
-            aria-label="Compare with generated"
-            aria-pressed={showDiff}
-            className={`rounded-md p-1.5 transition-colors hover:bg-raised disabled:opacity-35 ${
-              showDiff ? "text-accent" : "text-muted hover:text-text"
-            }`}
-          >
-            <GitCompare size={13} />
-          </button>
-          <button
-            onClick={copy}
-            title="Copy the whole file"
-            aria-label="Copy code"
-            className="rounded-md p-1.5 text-muted transition-colors hover:bg-raised hover:text-text"
-          >
-            {copied ? <Check size={13} className="text-good" /> : <Copy size={13} />}
-          </button>
-          <a
-            href={`/api/workspaces/${workspace.id}/download/code`}
-            title="Download pipeline.py"
-            aria-label="Download code"
-            className="rounded-md p-1.5 text-muted transition-colors hover:bg-raised hover:text-text"
-          >
-            <Download size={13} />
-          </a>
-          <button
-            onClick={onReset}
-            disabled={!workspace.code_is_edited}
-            title="Discard your edits and regenerate from the pipeline"
-            aria-label="Reset code"
-            className="rounded-md p-1.5 text-muted transition-colors hover:bg-raised hover:text-text disabled:opacity-35"
-          >
-            <RotateCcw size={13} />
-          </button>
-
-          <div className="mx-1 h-4 w-px bg-line" />
-
-          <Button variant="primary" size="sm" onClick={onCompile} disabled={compiling}>
-            {compiling ? <Spinner size={12} /> : <Play size={12} />}
-            {compiling ? "Compiling…" : "Compile"}
+          <IconButton label="Find and replace" onClick={() => editorRef.current?.getAction("actions.find")?.run()}><Search size={14} /></IconButton>
+          <IconButton label="Wrap long lines" active={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></IconButton>
+          <IconButton label="Compare with generated code" active={showDiff} disabled={!workspace.code_is_edited} onClick={() => setShowDiff(!showDiff)}><GitCompare size={14} /></IconButton>
+          <IconButton label={copied ? "Copied" : "Copy code"} onClick={() => void copy()}>{copied ? <Check size={14} className="text-good" /> : <Copy size={14} />}</IconButton>
+          <a href={api.downloadUrl(workspace.id, "code")} download title="Download pipeline.py" aria-label="Download pipeline.py" className="inline-flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-subtle hover:text-text"><Download size={14} aria-hidden /></a>
+          <IconButton label="Discard edits and restore generated code" disabled={!workspace.code_is_edited} onClick={onReset}><RotateCcw size={14} /></IconButton>
+          <Button variant="primary" className="ml-2" onClick={onCompile} disabled={compiling}>
+            {compiling ? <Spinner /> : <Play size={13} aria-hidden />} {compiling ? "Compiling" : "Compile"}
           </Button>
         </div>
       </div>
 
       {/* ------------------------------------------------------------- editor */}
-      <div className="monaco-host relative min-h-0 flex-1">
-        {showDiff && workspace.code_is_edited && (
-          <div className="absolute top-2 right-3 z-10 rounded-md border border-line bg-raised px-2 py-1 font-mono text-[11px] text-muted">
-            left: generated · right: yours
-          </div>
-        )}
+      <div className="relative min-h-0 flex-1">
+        {showDiff && workspace.code_is_edited ? (
+          <CodeDiff original={workspace.generated_code} modified={draft} />
+        ) : (
         <Editor
           height="100%"
           language="python"
@@ -291,14 +239,13 @@ export function CodePanel({
           }}
           onChange={(value) => setDraft(value ?? "")}
           options={{
-            fontSize: 12.5,
+            fontSize: 13,
             fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
             lineHeight: 1.75,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             renderLineHighlight: "line",
-            smoothScrolling: true,
-            cursorBlinking: "smooth",
+            smoothScrolling: false,
             padding: { top: 14, bottom: 14 },
             wordWrap: wrap ? "on" : "off",
             tabSize: 4,
@@ -310,21 +257,20 @@ export function CodePanel({
             scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
           }}
           loading={
-            <div className="flex h-full items-center justify-center gap-2 text-[13px] text-faint">
+            <div className="flex h-full items-center justify-center gap-2 text-table text-faint">
               <Spinner size={14} /> Loading the editor…
             </div>
           }
         />
+        )}
       </div>
 
       {/* ------------------------------------------------------------- status */}
-      <div className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-3 font-mono text-[11px] text-faint">
+      <div className="flex h-8 shrink-0 items-center gap-3 border-t border-line bg-surface px-3 text-label text-faint">
         <span className="tnum">{lineCount} lines</span>
-        <span>Python</span>
-        {error?.line && (
-          <span className="text-danger">error on line {error.line}</span>
-        )}
-        <span className="ml-auto">⌘↵ to compile</span>
+        {showDiff && workspace.code_is_edited ? <span>Left: generated. Right: edited, read only.</span> : null}
+        {error?.line ? <span className="text-danger">Error on line {error.line}</span> : null}
+        <span className="ml-auto max-sm:hidden">⌘ Enter to compile</span>
       </div>
     </div>
   );

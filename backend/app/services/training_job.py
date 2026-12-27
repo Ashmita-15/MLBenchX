@@ -258,6 +258,22 @@ def finish_job(job_id: str, run_id: str, parts: list[dict[str, Any]]) -> dict[st
                 pass
 
         payload = results.persist_results(session, run, report, X_train, X_test, y_test)
+        explained = results.stored_results(run, "explain") or {}
+        if explained.get("status") == "succeeded":
+            jobs.record(session, job_id, jobs.event(
+                phase="explain", subject=report.best_family, state="finished",
+                fact=(
+                    f"{explained['method_label']}, over {explained['n_rows_used']:,} "
+                    f"held-out row(s) in {explained['seconds']:.1f} s."
+                ),
+                evidence={
+                    "method": explained["method"],
+                    "is_shap": explained["is_shap"],
+                    "rows": explained["n_rows_used"],
+                    "examples": len(explained["examples"]),
+                    "seconds": explained["seconds"],
+                },
+            ))
         overlap = report.concurrency.get("max_observed_overlap")
         jobs.record(session, job_id, jobs.event(
             phase="assemble", subject="leaderboard", state="finished",

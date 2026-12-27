@@ -53,7 +53,7 @@ export function describeChecks(run: Run): CheckCard[] {
           : "";
     cards.push({
       key: "drift",
-      title: "Do the two groups look alike?",
+      title: "Train/held-out distribution drift",
       // A check that could not run is not a clean bill of health, so it gets the
       // neutral mark rather than the green one.
       tone: flagged > 0 ? "warn" : tested === 0 ? "info" : "good",
@@ -80,10 +80,10 @@ export function describeChecks(run: Run): CheckCard[] {
     const even = balance.classes.every((klass) => Math.abs(klass.delta) < 0.02);
     cards.push({
       key: "balance",
-      title: "Did the split keep the same mix of outcomes?",
+      title: "Class balance across the split",
       tone: even ? "good" : "warn",
       verdict: even
-        ? `Yes — the largest difference between the training and held-out shares is ${share(Math.abs(worst.delta))}.`
+        ? `Preserved. The largest difference between the training and held-out shares is ${share(Math.abs(worst.delta))}.`
         : `"${worst.value}" makes up ${share(worst.train_share)} of the training rows and ${share(worst.test_share)} of the held-out rows.`,
       detail: balance.classes.map(
         (klass) =>
@@ -96,12 +96,12 @@ export function describeChecks(run: Run): CheckCard[] {
   if (baseline) {
     cards.push({
       key: "baseline",
-      title: "Is there anything in these features to learn from?",
+      title: "Sanity baseline",
       tone: baseline.severity === "warn" ? "warn" : "info",
       verdict: baseline.verdict,
       detail: [
-        `Always guessing the commonest answer scores ${baseline.baseline.toFixed(3)} ${baseline.metric}.`,
-        `A ${baseline.model.replace(/_/g, " ")} on the prepared features scores ${baseline.model_score.toFixed(3)}.`,
+        `Trivial model: ${baseline.baseline.toFixed(3)} ${baseline.metric}.`,
+        `${baseline.model.replace(/_/g, " ")} on the prepared features: ${baseline.model_score.toFixed(3)} ${baseline.metric}.`,
         `Measured over ${baseline.folds} folds.`,
       ],
       note: baseline.note,

@@ -1,280 +1,215 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
-   ML-BenchX design tokens — dark-first.
+   ML-BenchX design tokens.
 
-   The product is an instrument panel for looking at data, and it is read for
-   long stretches at a time. So the surface recedes and the data comes forward:
-   a near-black ground, structure drawn in a cool grey, and exactly one
-   saturated accent.
+   Every page opens on the blue `field` with its answer in the display face, then sets
+   its evidence on white. `panel` is the one tinted surface, for charts and inspectors.
+   `accent` marks the active control and the current selection, and good / warn / danger
+   mark a state. Charts use their own `series` tokens so that a
+   data series is never mistaken for a status.
 
-   Surfaces, from back to front:
-
-     void     the page ground, near-black
-     surface  panels — the three columns of the workspace
-     raised   cards sitting on a panel
-     sunken   wells: the editor, the table, log output
-
-   Ink:
-
-     text     primary
-     muted    secondary — labels, descriptions, units
-     faint    tertiary — disabled, placeholder, rules
-
-   Meaning:
-
-     accent   the one saturated colour. Reserved for THREE things: a value
-              that changed, the active control, and the compile action. If it
-              appears anywhere else it stops meaning anything.
-     warn     something the user should look at before continuing
-     danger   something that will break, or has
-     good     a check that passed
-
-   Type does real work. Monospace is not decoration: it marks the boundary
-   between the user's data and our words about it, so every column name, value
-   and measured number is set in it, and every sentence we write is not.
+   Type: Familjen Grotesk for headlines and headline numbers, IBM Plex Sans for reading, IBM Plex Mono only for code, hashes,
+   identifiers, filenames and column names. Nothing a person reads is set below 13px.
 --------------------------------------------------------------------------- */
 
 @theme {
-  --color-void: #08090c;
-  --color-surface: #0e1014;
-  --color-raised: #14171d;
-  --color-sunken: #0a0c0f;
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-panel: #f3f5ff;
+  --color-subtle: #e6eafc;
 
-  --color-line: #1f242e;
-  --color-line-strong: #2b323f;
+  --color-line: #dbe0f3;
+  --color-line-strong: #b4bbdb;
 
-  --color-text: #e8ecf2;
-  --color-muted: #8b93a3;
+  --color-text: #1d1e21;
+  --color-muted: #4a4d5c;
+  --color-faint: #5f6377;
 
-  /* Tertiary ink.
+  --color-accent: #2638c9;
+  --color-on-accent: #ffffff;
+  --color-accent-hover: #1b2999;
+  --color-accent-surface: #e2e7ff;
+  --color-accent-border: #b3bdf5;
 
-     Was #565e6e, which measured 2.75:1 on `raised` and 3.05:1 on `void` — below the
-     4.5:1 that body text needs, in all 116 places it was used. It was not a
-     theoretical failure: at 11px in IBM Plex Mono the top bar's "OS sandbox" label
-     read as "05 sandbox", because a capital O and a zero are not distinguishable at
-     that contrast. The label describing how the user's code is sandboxed was the least
-     legible text in the product.
+  --color-good: #1b7444;
+  --color-good-surface: #edf6f0;
+  --color-good-border: #b7d9c5;
+  --color-warn: #875500;
+  --color-warn-surface: #fdf6e7;
+  --color-warn-border: #e8d09a;
+  --color-danger: #b3261e;
+  --color-danger-surface: #fcf0ef;
+  --color-danger-border: #ecc0bc;
+  --color-info: #35588f;
+  --color-info-surface: #e6eafc;
+  --color-info-border: #c5d3e8;
 
-     #788090 is the first step along the same cool-grey ramp that clears 4.5:1 against
-     the lightest surface (4.52:1 on `raised`, 5.01:1 on `void`). The ramp is more
-     compressed than it was — `muted` is 5.81:1 — so the rule from here is about role
-     rather than value: if a person is expected to READ it, it is `muted` or lighter.
-     `faint` is for text that is genuinely supplementary, and `hairline` below is for
-     marks that are not text at all. */
-  --color-faint: #788090;
+  /* Data series. This trio passes the all-pairs colour-vision check on the panel; orange
+     and aqua sit under 3:1 against it, so every chart using them also prints its values. */
+  --color-series-1: #2638c9;
+  --color-series-2: #f47230;
+  --color-series-3: #00b894;
+  --color-mark-muted: #b9bbc2;
+  --color-grid: #dde2f5;
 
-  /* Non-text decoration only — separators, tick marks, inactive dots. Deliberately
-     below the text floor, which is allowed because WCAG sets no contrast minimum for
-     purely decorative marks. Never put a sentence in this. */
-  --color-hairline: #565e6e;
+  /* One blue field. Gold is the main action and the thing being asked about; coral is wrong. */
+  --color-field: #2638c9;
+  --color-field-soft: #dfe3ff;
+  --color-field-wash: #eef0ff;
+  --color-periwinkle: #a3adf6;
+  --color-gold: #ffc53d;
+  --color-coral: #ff8a75;
+  --font-display: "Familjen Grotesk Variable", "IBM Plex Sans", ui-sans-serif, sans-serif;
 
-  --color-accent: #3dd6c4;
-  --color-accent-dim: #1d7a70;
-  --color-warn: #e0a33c;
-  --color-danger: #e2685f;
-  --color-good: #4ba97a;
-  --color-info: #6f8fd6;
-
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", monospace;
 
-  /* -------------------------------------------------------------------------
-     Type scale.
+  --text-page: 28px;
+  --text-page--line-height: 34px;
+  --text-section: 20px;
+  --text-section--line-height: 26px;
+  --text-metric: 34px;
+  --text-metric--line-height: 38px;
+  --text-body: 16px;
+  --text-body--line-height: 24px;
+  --text-table: 15px;
+  --text-table--line-height: 22px;
+  --text-label: 13px;
+  --text-label--line-height: 19px;
 
-     The app had grown 25 distinct arbitrary pixel sizes — 8, 9, 9.5, 10, 10.5,
-     11, 11.5, 12, 12.5, 13, 13.5, 14, 15, 16, 17, 18, 19, 20, 28, 30, 34, 40,
-     42, 46, 64 — alongside Tailwind's own scale in 26 more places. Half-pixel
-     steps do not read as hierarchy; they read as drift, and there was nowhere
-     to change reading size once.
-
-     Eight roles, named for what they are for. 11px is the floor: nothing a
-     person has to read is set smaller, because the 9.5px labels were the other
-     half of the legibility problem that `faint` caused.
-  ------------------------------------------------------------------------- */
-  --text-display: 42px;
-  --text-display--line-height: 1.05;
-  --text-title: 30px;
-  --text-title--line-height: 1.12;
-  --text-heading: 19px;
-  --text-heading--line-height: 1.3;
-  --text-subhead: 16px;
-  --text-subhead--line-height: 1.4;
-  --text-body: 14px;
-  --text-body--line-height: 1.6;
-  --text-ui: 13px;
-  --text-ui--line-height: 1.45;
-  --text-meta: 12px;
-  --text-meta--line-height: 1.4;
-  --text-micro: 11px;
-  --text-micro--line-height: 1.35;
-
-  /* -------------------------------------------------------------------------
-     Tinted surfaces and borders.
-
-     These were being computed inline at each call site — 24 `color-mix()`
-     expressions across 7 files, with the same semantic surface written at 7%,
-     8%, 9%, 10%, 11% and 12% depending on who wrote it. Named once here so the
-     tint is a decision rather than an accident, and so a light theme would have
-     one place to change.
-  ------------------------------------------------------------------------- */
-  --color-danger-surface: color-mix(in oklab, #e2685f 10%, transparent);
-  --color-danger-border: color-mix(in oklab, #e2685f 42%, transparent);
-  --color-warn-surface: color-mix(in oklab, #e0a33c 10%, transparent);
-  --color-warn-border: color-mix(in oklab, #e0a33c 42%, transparent);
-  --color-accent-surface: color-mix(in oklab, #3dd6c4 10%, transparent);
-  --color-accent-border: color-mix(in oklab, #3dd6c4 42%, transparent);
-  --color-good-surface: color-mix(in oklab, #4ba97a 10%, transparent);
-  --color-good-border: color-mix(in oklab, #4ba97a 42%, transparent);
-  --color-info-surface: color-mix(in oklab, #6f8fd6 10%, transparent);
-  --color-info-border: color-mix(in oklab, #6f8fd6 42%, transparent);
-
-  --radius-panel: 14px;
-  --radius-card: 10px;
+  --radius-panel: 12px;
   --radius-control: 8px;
 }
 
 html {
-  background: var(--color-void);
-  color-scheme: dark;
+  background: var(--color-canvas);
+  color-scheme: light;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
-  font-family: var(--font-sans);
-  color: var(--color-text);
-  font-size: 15px;
-  line-height: 1.6;
   margin: 0;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--color-text);
 }
 
-/* Focus must always be visible: the workspace is substantially keyboard-driven,
-   and a focus ring that only some components draw is worse than none. */
 :focus-visible {
   outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 3px;
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+/* App components on the blue field. They keep their classes; the tokens change under them. */
+.on-field {
+  --color-surface: transparent;
+  --color-subtle: rgb(255 255 255 / 0.16);
+  --color-text: #ffffff;
+  --color-muted: var(--color-field-soft);
+  --color-faint: var(--color-field-soft);
+  --color-line: rgb(255 255 255 / 0.3);
+  --color-line-strong: rgb(255 255 255 / 0.55);
+  --color-accent: var(--color-gold);
+  --color-accent-hover: #ffffff;
+  --color-on-accent: #1d1e21;
+  --color-good: #ffffff;
+  --color-series-1: var(--color-gold);
+  --color-panel: transparent;
+  --color-warn: var(--color-gold);
+  --color-danger: var(--color-coral);
+  color: #ffffff;
+}
+/* Back to the page's own tokens, for a notice shown inside the field. */
+.on-field .off-field {
+  --color-surface: #ffffff;
+  --color-subtle: #e6eafc;
+  --color-text: #1d1e21;
+  --color-muted: #4a4d5c;
+  --color-faint: #5f6377;
+  --color-line-strong: #b4bbdb;
+  --color-accent: #2638c9;
+  --color-accent-hover: #1b2999;
+  --color-on-accent: #ffffff;
+  --color-warn: #875500;
+  --color-danger: #b3261e;
+  color: var(--color-text);
+}
+.on-field option {
+  color: #1d1e21;
+  background: #ffffff;
+}
+@keyframes dot-field {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+/* The one entrance on an app page: its dots are counted in from the left. */
+.dot-field {
+  animation: dot-field 0.7s cubic-bezier(0.3, 0, 0.2, 1) backwards;
+}
+
+.on-field :focus-visible,
+.field :focus-visible {
+  outline-color: #fff;
+  outline-offset: 3px;
+}
+@keyframes story-label {
+  from {
+    opacity: 0;
+  }
+}
+/* Labels wait for the dots they name to arrive. */
+.story-label {
+  animation: story-label 0.35s 0.75s ease-out backwards;
+}
+
+/* A scroll region is focusable so the keyboard can move it; its ring sits inside. */
+/* Contains the visually hidden labels inside, which are absolutely placed and would
+   otherwise widen the page past the scroll area. In the base layer so that a utility
+   such as `sticky` still wins. */
+@layer base {
+  [data-scroll] {
+    position: relative;
+  }
+}
+/* A dialog takes focus when it opens so the keyboard starts inside it. The dialog itself
+   is not a control, so it draws no ring. */
+[role="dialog"]:focus-visible {
+  outline: none;
+}
+[data-scroll]:focus-visible {
+  outline-offset: -2px;
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-accent) 30%, transparent);
-  color: var(--color-text);
+  background: #ffe08a;
 }
 
-/* Scrollbars. The default light ones cut holes in a dark panel. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
 }
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-*::-webkit-scrollbar-thumb {
-  background: var(--color-line-strong);
-  border-radius: 6px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: var(--color-faint);
-  background-clip: content-box;
-}
 
-/* ---------------------------------------------------------------------------
-   Motion.
-
-   Every animation here reports a state change: something arrived, something
-   is working, something succeeded or failed. None of it is ornament, and all
-   of it is short enough not to sit between the user and their next action.
---------------------------------------------------------------------------- */
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes pulse-soft {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-@keyframes shake {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  20% {
-    transform: translateX(-5px);
-  }
-  40% {
-    transform: translateX(5px);
-  }
-  60% {
-    transform: translateX(-3px);
-  }
-  80% {
-    transform: translateX(3px);
-  }
-}
-
-@keyframes sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(300%);
-  }
-}
-
-@keyframes flow {
-  from {
-    stroke-dashoffset: 24;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
+/* Motion reports state only: something is working, or something arrived. */
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
 }
-
-.rise {
-  animation: rise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.5;
+  }
 }
-.fade {
-  animation: fade 0.24s ease-out both;
-}
-.shake {
-  animation: shake 0.4s ease-in-out;
+@keyframes indeterminate {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
 }
 .spin {
   animation: spin 0.9s linear infinite;
@@ -282,26 +217,18 @@ body {
 .pulse-soft {
   animation: pulse-soft 1.6s ease-in-out infinite;
 }
-
-/* The moving highlight on a progress bar of indeterminate length. */
-.sweep::after {
+/* A bar that says "working" and claims nothing about how far along. */
+.indeterminate {
+  position: relative;
+  overflow: hidden;
+}
+.indeterminate::after {
   content: "";
   position: absolute;
   inset-block: 0;
-  width: 33%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--color-accent) 55%, transparent),
-    transparent
-  );
-  animation: sweep 1.3s ease-in-out infinite;
-}
-
-/* Data flowing along a pipeline edge. */
-.flow {
-  stroke-dasharray: 4 8;
-  animation: flow 1s linear infinite;
+  width: 30%;
+  background: var(--color-accent);
+  animation: indeterminate 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -312,77 +239,69 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  .indeterminate::after {
+    left: 0;
+    width: 100%;
+    opacity: 0.45;
+  }
 }
 
-/* ---------------------------------------------------------------------------
-   Primitives used in enough places to be worth naming.
---------------------------------------------------------------------------- */
+@layer components {
+  .panel {
+    background: var(--color-panel);
+    border-radius: var(--radius-panel);
+  }
 
-/* A panel: the three columns of the workspace, and the cards on the landing
-   page. Border rather than shadow — on a near-black ground a shadow reads as
-   a smudge, while a one-pixel line reads as an edge. */
-.panel {
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-panel);
+  /* The one table style. Rows are selected, never expanded. */
+  .table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--text-table);
+    line-height: var(--text-table--line-height);
+  }
+  .table th {
+    padding: 10px 14px;
+    text-align: left;
+    font-size: var(--text-table);
+    line-height: var(--text-table--line-height);
+    font-weight: 600;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-bottom: 2px solid var(--color-text);
+    white-space: nowrap;
+  }
+  .table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--color-line);
+    vertical-align: middle;
+  }
+  .table .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .table-sticky th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  .table tr[data-selectable]:hover td {
+    background: var(--color-panel);
+  }
+  .table tr[data-selected="true"] td {
+    background: var(--color-accent-surface);
+  }
+  .table tr[data-selected="true"] td:first-child {
+    box-shadow: inset 4px 0 0 var(--color-accent);
+  }
 }
 
-.card {
-  background: var(--color-raised);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-}
-
-.well {
-  background: var(--color-sunken);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-}
-
-/* Used behind the hero and the final call to action. Two very low-opacity
-   radial washes: enough to stop a large dark area reading as flat, faint
-   enough that no one should consciously notice it. */
-.aurora {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      60rem 30rem at 15% -10%,
-      color-mix(in oklab, var(--color-accent) 9%, transparent),
-      transparent 70%
-    ),
-    radial-gradient(
-      50rem 28rem at 90% 0%,
-      color-mix(in oklab, var(--color-info) 8%, transparent),
-      transparent 70%
-    );
-}
-
-/* The faint grid behind the hero — a nod to a spreadsheet, at the threshold
-   of visibility. */
-.grid-veil {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(var(--color-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
-  background-size: 56px 56px;
-  mask-image: radial-gradient(70% 55% at 50% 30%, #000 20%, transparent 75%);
-  opacity: 0.35;
-}
-
-/* Numbers that change in place — a health score, a row count — must not make
-   the layout jump as digits change width. */
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
-/* Monaco paints its own background; this keeps it flush with our well. */
-.monaco-host .monaco-editor,
-.monaco-host .monaco-editor .overflow-guard,
-.monaco-host .monaco-editor-background,
-.monaco-host .monaco-editor .margin {
-  background: var(--color-sunken) !important;
+/* Several notices in a row are read together, not as sections of their own. */
+#main > .notice:has(+ .notice) {
+  margin-block-end: 12px;
 }

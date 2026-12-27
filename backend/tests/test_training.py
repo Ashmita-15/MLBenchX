@@ -382,56 +382,12 @@ def test_the_same_data_and_seed_produce_the_same_leaderboard() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# Explainability — the labelling rule
+# Explainability — see also test_explainability.py
 # --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("family", ["random_forest", "decision_tree"])
-def test_a_tree_model_is_explained_with_genuine_shap(family: str) -> None:
-    """When a SHAP explainer ran, and only then, the payload says SHAP."""
-    if not explainability.SHAP_AVAILABLE:
-        pytest.skip("shap is not installed in this environment")
-
-    X, y = _classification()
-    X_train, y_train, X_test, y_test = _split(X, y)
-    model = training.estimators_for(True, 42)[family]
-    model.fit(X_train, y_train)
-
-    out = explainability.explain_model(
-        model, family, "Whatever", X_test, y_test, background=X_train
-    )
-
-    assert out["status"] == "succeeded"
-    assert out["is_shap"] is True
-    assert out["method"] == "shap_tree"
-    assert "SHAP" in out["method_label"]
-    assert out["fallback_reason"] is None
-    assert len(out["features"]) > 0
-
-
-@pytest.mark.parametrize("family", ["svm_rbf", "knn"])
-def test_a_non_tree_model_falls_back_and_is_never_labelled_shap(family: str) -> None:
-    """The rule the whole module exists for: permutation importance is not SHAP, and
-    no field in the payload may suggest that it is."""
-    X, y = _classification(n=200)
-    X_train, y_train, X_test, y_test = _split(X, y, at=150)
-    model = training.estimators_for(True, 42)[family]
-    model.fit(X_train, y_train)
-
-    out = explainability.explain_model(
-        model, family, "Whatever", X_test, y_test, background=X_train
-    )
-
-    assert out["status"] == "succeeded"
-    assert out["is_shap"] is False
-    assert out["method"] == "permutation"
-    assert "not SHAP" in out["method_label"]
-    assert "SHAP" not in out["method_label"].replace("not SHAP", "")
-    assert out["fallback_reason"], "a fallback must say why it fell back"
-
-
 def test_the_explanation_states_its_sampling() -> None:
-    """PRD.md §10 asks for 1,000 rows *with the sampling stated*."""
+    """PRD.md §10 asks for a sample *with the sampling stated*."""
     X, y = _classification(n=1600)
     X_train, y_train, X_test, y_test = _split(X, y, at=400)
     model = training.estimators_for(True, 42)["decision_tree"]
@@ -442,9 +398,9 @@ def test_the_explanation_states_its_sampling() -> None:
     )
 
     assert out["n_rows_available"] == 1200
-    assert out["n_rows_used"] == explainability.EXPLAIN_ROWS
+    assert out["n_rows_used"] == explainability.OVERVIEW_ROWS
     assert out["sampled"] is True
-    assert "1,000" in out["sampling_note"]
+    assert "200 of 1,200" in out["sampling_note"]
 
 
 def test_importances_are_ranked_and_finite() -> None:

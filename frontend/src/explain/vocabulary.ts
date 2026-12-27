@@ -48,33 +48,33 @@ export const VOCABULARY: Record<string, Definition> = {
   },
   "frequency encoding": {
     what: "Each category is replaced by how often it occurs in the training rows.",
-    why: "It handles columns with many categories without creating many columns, and it never looks at the target, so it cannot leak the answer.",
+    why: "It handles columns with many categories without creating many columns, and it never looks at the target, so it cannot leak the target.",
   },
   "target encoding": {
-    what: "Each category is replaced by the average outcome recorded for it.",
+    what: "Each category is replaced by the mean outcome recorded for it.",
     why: "Often the most predictive option, and the most dangerous: done naively a row helps encode itself. This product cross-fits it so that cannot happen.",
   },
   "cross-fitted": {
     what: "The data is split into parts, and each part's encoding is computed only from the other parts.",
-    why: "It stops a row influencing its own encoded value, which would otherwise leak the answer into the feature.",
+    why: "It stops a row influencing its own encoded value, which would otherwise leak the target into the feature.",
   },
 
   // --- filling gaps ------------------------------------------------------------------
   median: {
-    what: "The middle value when the column is sorted — half the rows are above it, half below.",
+    what: "The value at the centre of the sorted column: half the rows are above it, half below.",
     why: "Preferred over the mean for filling gaps, because a few extreme values cannot drag it around.",
   },
   mean: {
-    what: "The ordinary average: everything added up, divided by the count.",
+    what: "The sum of the values divided by their count.",
     why: "Sensitive to extremes. One very large value pulls it away from where most of the data sits.",
   },
   imputation: {
-    what: "Filling a blank cell with a value worked out from the rows that do have one.",
-    why: "Most models refuse to train on blanks at all, so the choice is to fill them or to drop those rows.",
+    what: "Replacing a missing value with one computed from the rows that have it.",
+    why: "Most models cannot train on missing values, so they are imputed or the rows are dropped.",
   },
   "missing indicator": {
-    what: "An extra yes/no column recording which rows were blank before the gap was filled.",
-    why: "Sometimes the fact that a value was missing is itself informative — an unanswered question is not the same as an average answer.",
+    what: "An extra 0/1 column recording which rows were missing the value before imputation.",
+    why: "Sometimes the fact that a value was missing is itself informative — an unanswered question is not the same as a typical answer.",
   },
 
   // --- unusual values ----------------------------------------------------------------
@@ -87,7 +87,7 @@ export const VOCABULARY: Record<string, Definition> = {
     why: "It describes the usual spread without being moved by extremes, so it is a stable basis for deciding what counts as unusual.",
   },
   skew: {
-    what: "How lopsided a column is. Zero is symmetric; a positive value means a long tail of large values on the right.",
+    what: "Asymmetry of a distribution. Zero is symmetric; a positive value means a long right tail of large values.",
     why: "Strongly skewed columns make scaling less effective, because most values end up squeezed into a narrow band.",
   },
   "power transform": {
@@ -107,7 +107,7 @@ export const VOCABULARY: Record<string, Definition> = {
     why: "A high ratio means one column would overwhelm the others in any distance-based model, until they are scaled.",
   },
   standardisation: {
-    what: "Shifting a column so its average is zero, then dividing by its spread, so most values land between about -3 and +3.",
+    what: "Shifting a column so its mean is zero, then dividing by its spread, so most values land between about -3 and +3.",
   },
 
   // --- the split and leakage ---------------------------------------------------------
@@ -167,7 +167,7 @@ export const VOCABULARY: Record<string, Definition> = {
   },
   correlation: {
     what: "How closely two columns move together, from -1 to 1. Zero means knowing one tells you nothing about the other; 1 means they rise and fall in lockstep.",
-    why: "Near 1 between two features means they are nearly the same column. Near 1 between a feature and the target usually means the feature is a copy of the answer.",
+    why: "Near 1 between two features means they are nearly the same column. Near 1 between a feature and the target usually means the feature is derived from the target.",
   },
   "redundant pair": {
     what: "Two columns that move together so closely they carry nearly the same information.",
