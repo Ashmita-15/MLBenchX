@@ -142,8 +142,9 @@ export function AccountMenu() {
         <span className="max-w-48 truncate max-lg:sr-only">{user.email}</span>
         <ChevronDown size={15} aria-hidden className={`max-sm:hidden ${open ? "rotate-180" : ""}`} />
       </button>
+      {/* The ring keeps the white menu apart from the landing page's white headline. */}
       {open ? (
-        <div id="account-menu" className="off-field absolute right-0 z-40 mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-panel bg-white p-2 shadow-lg">
+        <div id="account-menu" className="off-field absolute right-0 z-40 mt-2 w-64 max-w-[calc(100vw-2.5rem)] rounded-panel bg-white p-2 shadow-lg [.field_&]:ring-[5px] [.field_&]:ring-field">
           <p className="truncate px-3 pt-1.5 pb-2 text-label text-muted" title={user.email}>Signed in as {user.email}</p>
           <button type="button" className={item} onClick={choose("password")}>Change password</button>
           <button

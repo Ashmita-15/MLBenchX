@@ -6,7 +6,7 @@
  * carries only the dots.
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { COMPARE, FIELDS, ROUNDS, STEPS, TRAIN, arrange, isShort, isWide, type Label } from "./formations";
 import { ROWS } from "./rows";
 
@@ -175,7 +175,10 @@ export function DotStory({ header, panels }: { header: ReactNode; panels: ReactN
     draw();
   }, [draw, hovered]);
 
-  const findRow = (clientX: number, clientY: number) => {
+  const findRow = ({ clientX, clientY, target, currentTarget }: PointerEvent<HTMLElement>) => {
+    // The account menu and its dialogs lie over the dots, which are not being pointed at then.
+    const over = target as Element;
+    if (over.closest("header") || !currentTarget.contains(over)) return setHovered(null);
     const box = stage.current?.getBoundingClientRect();
     const dots = now.current;
     // While comparing, a dot is a score and no longer one row.
@@ -203,8 +206,8 @@ export function DotStory({ header, panels }: { header: ReactNode; panels: ReactN
       <div
         ref={stage}
         className="field sticky top-0 h-svh min-h-[340px] overflow-hidden"
-        onPointerMove={(event) => findRow(event.clientX, event.clientY)}
-        onPointerDown={(event) => findRow(event.clientX, event.clientY)}
+        onPointerMove={findRow}
+        onPointerDown={findRow}
         onPointerLeave={() => setHovered(null)}
       >
         <canvas ref={canvas} aria-hidden className="absolute inset-0 h-full w-full" />

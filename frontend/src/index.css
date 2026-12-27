@@ -121,8 +121,10 @@ body {
   --color-danger: var(--color-coral);
   color: #ffffff;
 }
-/* Back to the page's own tokens, for a notice shown inside the field. */
-.on-field .off-field {
+/* Back to the page's own tokens, for a white box shown inside the field. The landing page's
+   field sets its own white text and is only `.field`. */
+.on-field .off-field,
+.field .off-field {
   --color-surface: #ffffff;
   --color-subtle: #e6eafc;
   --color-text: #1d1e21;
@@ -157,6 +159,11 @@ body {
 .field :focus-visible {
   outline-color: #fff;
   outline-offset: 3px;
+}
+.on-field .off-field :focus-visible,
+.field .off-field :focus-visible {
+  outline-color: var(--color-accent);
+  outline-offset: 1px;
 }
 @keyframes story-label {
   from {
