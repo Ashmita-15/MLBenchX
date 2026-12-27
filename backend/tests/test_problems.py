@@ -17,12 +17,11 @@ from app import config
 from app.db import SessionLocal
 from app.main import app
 from app.services.advisor.problems import advise_problems
-from app.services.advisor.prompt import ProblemsProposal
 from app.services.glassbox import profile_frame
 from app.services.ingest import read_upload
 from app.services.problems import candidates
 
-SAMPLE = Path(__file__).resolve().parent.parent / "app" / "sample" / "campus_records.csv"
+SAMPLE = Path(__file__).resolve().parent / "fixtures" / "campus_records.csv"
 
 
 @pytest.fixture(scope="module")

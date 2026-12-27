@@ -305,7 +305,7 @@ Each dataset has nine sections, shown in the order you would normally use them.
 
 Training the same data, target and task again returns the stored result. Use **Train again** to force a new run.
 
-Need something to try? [`backend/app/sample/campus_records.csv`](backend/app/sample/campus_records.csv) is a deliberately messy example.
+Need something to try? [`campus_records.csv`](backend/tests/fixtures/campus_records.csv) is a deliberately messy example.
 
 ## Using a trained model
 
@@ -412,6 +412,7 @@ backend/
     workspace.py         Code editor routes
     auth/                Accounts, sessions, codes and email
     plan.py              One decision per column, with reasons
+    runner.py            Runs a plan: split, fit, transform and log
     executor.py          Runs user-edited code in a sandbox
     celery_app.py        Worker configuration
     config.py            Every setting and threshold
@@ -451,7 +452,7 @@ frontend/
 cd backend && ../.venv/bin/python -m pytest
 ```
 
-The suite has more than 1,000 tests and must keep at least 80% coverage. It uses a temporary SQLite database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
+The suite has more than 900 tests and must keep at least 80% coverage. It uses a temporary SQLite database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
 
 ```bash
 cd backend && ../.venv/bin/python -m pytest tests/test_explainability.py --no-cov

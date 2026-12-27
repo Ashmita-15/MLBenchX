@@ -30,7 +30,7 @@ export function Legend({ items }: { items: { label: string; color: string; dashe
 // Ranked horizontal bars
 // ---------------------------------------------------------------------------------
 
-export type RankedItem = {
+type RankedItem = {
   key: string;
   label: ReactNode;
   value: number;

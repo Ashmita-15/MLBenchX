@@ -45,7 +45,7 @@ type SyncMessage =
   | { kind: "compiled"; datasetId: string; compilation: Compilation }
   | { kind: "jump"; datasetId: string; line: number };
 
-export type WorkspaceSession = {
+type WorkspaceSession = {
   workspace: WorkspaceState | null;
   loadError: string | null;
   /** True while *either* window is compiling: the pipeline is one resource. */

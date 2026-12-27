@@ -107,10 +107,9 @@ def _kind_of(proposed_kind: str) -> str:
 def _target_rejection(frame: pd.DataFrame, column: str) -> str | None:
     """Why this column cannot be a target, or None if it can.
 
-    The same three rules `main._check_target` enforces for a user's own choice. They are
-    restated rather than imported because that function raises a `UserFacingError`
-    aimed at an HTTP response, and here a failed check is an ordinary outcome that gets
-    recorded and moved past, not an error.
+    Stricter than for a user's own choice, which :mod:`app.services.planning` refuses
+    only when there is nothing to predict. A failed check here is an ordinary outcome
+    that gets recorded and moved past, not an error.
     """
     series = frame[column]
     n_unique = int(series.nunique(dropna=True))

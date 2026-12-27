@@ -115,7 +115,6 @@ __all__ = [
     "TEST_SIZE",
     "SEED",
     "DEFAULT_SCALER",
-    "DEFAULT_HIGH_CARD_ENCODER",
     "TARGET_ENCODER_CV",
     "HEALTH_WEIGHTS",
     "DEFAULT_PROJECT_ID",
@@ -123,7 +122,6 @@ __all__ = [
     "DB_POOL_SIZE",
     "DB_MAX_OVERFLOW",
     "STORAGE_ROOT",
-    "MAX_RUNS_IN_MEMORY",
     "PROGRESS_BUFFER",
     "PROGRESS_MAX_STREAMS",
     "PROGRESS_TTL_SECONDS",
@@ -153,8 +151,6 @@ __all__ = [
     "MIN_CORPUS",
     "MIN_SIMILARITY",
     "SCALER_CLIP",
-    "STRIP_WIDTH",
-    "MAX_COLUMNS_IN_EXPLANATION",
     "LLM_ENABLED",
     "LLM_MODEL",
     "LLM_TIMEOUT_SECONDS",
@@ -418,10 +414,6 @@ SEED = _int("SEED", 42)
 #: the one every downstream model assumes.
 DEFAULT_SCALER = _str("DEFAULT_SCALER", "standard")
 
-#: ``"frequency"`` | ``"target"``. Frequency is the default because it never reads the
-#: target and so cannot leak under any circumstances; target encoding is offered because
-#: the spec asks for it and sklearn's implementation cross-fits internally.
-DEFAULT_HIGH_CARD_ENCODER = _str("DEFAULT_HIGH_CARD_ENCODER", "frequency")
 
 #: Inner folds used by ``TargetEncoder`` to cross-fit its training-set output. This is
 #: the mechanism that stops a row's own target contributing to its own encoding.
@@ -530,11 +522,6 @@ DB_MAX_OVERFLOW = _int("DB_MAX_OVERFLOW", 10)
 
 #: Uploaded files and fitted pipelines are written under here by ``LocalStorage``.
 STORAGE_ROOT = Path(_str("STORAGE_ROOT", str(_BACKEND_ROOT / "storage")))
-
-#: How many analysed runs to keep hot in memory. The database is the source of truth;
-#: this only avoids re-reading and re-fitting for the run the user is looking at. Each
-#: one holds a whole prepared table, so a few is plenty.
-MAX_RUNS_IN_MEMORY = _int("MAX_RUNS_IN_MEMORY", 2)
 
 
 # --------------------------------------------------------------------------------------
@@ -700,19 +687,6 @@ SCALER_CLIP = _float("SCALER_CLIP", 1.0)
 #: nothing to say about this dataset. Neighbours still get reported; the ranking does
 #: not, because extrapolating from datasets that look nothing like yours is guessing.
 MIN_SIMILARITY = _float("MIN_SIMILARITY", 0.30)
-
-
-# --------------------------------------------------------------------------------------
-# Presentation
-# --------------------------------------------------------------------------------------
-
-#: Values in a before/after strip. Three is enough to show a change in context and few
-#: enough to read at a glance.
-STRIP_WIDTH = _int("STRIP_WIDTH", 3)
-
-#: Explanations name at most this many columns inline before switching to a summary.
-#: Every value is always present in the machine-readable details block.
-MAX_COLUMNS_IN_EXPLANATION = _int("MAX_COLUMNS_IN_EXPLANATION", 6)
 
 
 # --------------------------------------------------------------------------------------

@@ -56,7 +56,6 @@ payload says 1 — there is no way for this module to claim parallelism it did n
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -87,7 +86,6 @@ from sklearn.svm import SVC, SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from threadpoolctl import threadpool_limits
 
-from app.config import SEED, TRAINING_CONCURRENCY
 from app.services import evaluation
 from app.services.families import FAMILIES, label as family_label
 
@@ -127,13 +125,6 @@ CAPS: dict[str, dict[str, int | None]] = {
 #: high-cardinality column was one-hot encoded, and the useful answer is to say which
 #: rather than to spend ten minutes proving that six models all do badly.
 HARD_FEATURE_CEILING = 5000
-
-#: Rows the explanation is computed over. PRD.md §10 asks for 1,000 with the sampling
-#: stated; both halves of that are honoured — the number actually used is reported.
-EXPLAIN_ROWS = 1000
-
-#: Families whose fitted estimator a SHAP tree explainer can read exactly.
-TREE_FAMILIES = frozenset({"random_forest", "gradient_boosting", "decision_tree"})
 
 
 # --------------------------------------------------------------------------------------

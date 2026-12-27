@@ -8,30 +8,16 @@ fail, rather than so that the right one makes it pass.
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from app.config import (
-    HIGH_CORRELATION,
-    LEAKAGE_CORRELATION,
-    ONEHOT_MAX_CARDINALITY,
-)
-from app.services.glassbox import (
-    DatetimeFeatures,
-    build_plan,
-    fit_preprocessing,
-    profile_frame,
-)
+from app.config import HIGH_CORRELATION
+from app.services.glassbox import profile_frame
 from app.services.profile import outlier_summary
-from app.services.screening import (
-    correlated_pairs,
-    identifier_screen,
-    target_leakage_screen,
-)
+from app.services.screening import correlated_pairs
 from app.services.target import class_balance, describe_task
+from mlbenchx_runtime import DatetimeFeatures
 
 N = 300
 
@@ -50,105 +36,8 @@ def frame() -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------------------
-# Scaler selection
-# --------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "scaler,expected",
-    [("standard", "StandardScaler"), ("minmax", "MinMaxScaler"), ("robust", "RobustScaler")],
-)
-def test_each_scaler_is_used_and_named_in_the_log(frame, scaler, expected) -> None:
-    result = fit_preprocessing(frame, "label", "classification", scaler=scaler)
-    step = next(e for e in result.log if e["stage"] == "scale")
-    assert step["transformer"] == expected
-    assert type(result.pipeline.named_transformers_["numeric"].named_steps["scale"]).__name__ == expected
-
-
-def test_minmax_puts_training_values_in_zero_to_one(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification", scaler="minmax")
-    values = result.X_train["amount"]
-    assert values.min() == pytest.approx(0.0, abs=1e-9)
-    assert values.max() == pytest.approx(1.0, abs=1e-9)
-
-
-def test_robust_centres_on_the_training_median(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification", scaler="robust")
-    entry = next(e for e in result.log if e["stage"] == "scale")
-    scaler = result.pipeline.named_transformers_["numeric"].named_steps["scale"]
-    # The logged centre is read off the fitted object, not recomputed alongside it.
-    assert entry["details"]["mean"]["amount"] == pytest.approx(float(scaler.center_[0]))
-
-
-def test_an_unknown_scaler_is_refused_by_name(frame) -> None:
-    with pytest.raises(ValueError, match="scaler must be one of"):
-        fit_preprocessing(frame, "label", "classification", scaler="quantile")
-
-
-# --------------------------------------------------------------------------------------
-# High-cardinality encoding
-# --------------------------------------------------------------------------------------
-
-
-def test_frequency_is_the_default_and_never_reads_the_target(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification")
-    entry = next(e for e in result.log if e["stage"] == "encode" and e["columns"] == ["region"])
-    assert entry["transformer"] == "FrequencyEncoder"
-    # Frequencies must sum to 1 across the training fold — a target mean would not.
-    table = entry["details"]["frequencies"]["region"]
-    assert sum(table.values()) == pytest.approx(1.0)
-
-
-def test_target_encoding_is_selectable_and_cross_fitted(frame) -> None:
-    result = fit_preprocessing(
-        frame, "label", "classification", high_card_encoder="target"
-    )
-    entry = next(e for e in result.log if e["transformer"] == "TargetEncoder")
-    encoder = result.pipeline.named_transformers_["high_card"].named_steps["encode"]
-
-    assert entry["details"]["cv"] == encoder.cv
-    # The training output is the cross-fitted one, so a row's encoded value is not the
-    # mean of the category it belongs to. If it were, this would be exact for every row.
-    merged = pd.DataFrame({
-        "encoded": result.X_train["region"].to_numpy(),
-        "category": frame.loc[result.X_train.index, "region"].to_numpy(),
-    })
-    full_means = merged.groupby("category")["encoded"].transform("mean")
-    assert not np.allclose(merged["encoded"], full_means)
-
-
-def test_high_card_columns_cost_one_column_each(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification")
-    assert result.plan.high_card == ["region"]
-    assert sum(1 for c in result.X_train.columns if c.startswith("region")) == 1
-
-
-def test_the_onehot_threshold_is_the_configured_one() -> None:
-    profiles = profile_frame(pd.DataFrame({
-        "at_limit": [f"v{i % ONEHOT_MAX_CARDINALITY}" for i in range(N)],
-        "over_limit": [f"v{i % (ONEHOT_MAX_CARDINALITY + 1)}" for i in range(N)],
-        "y": [0, 1] * (N // 2),
-    }))
-    plan = build_plan(profiles, target="y", task_type="classification")
-    assert plan.low_card == ["at_limit"]
-    assert plan.high_card == ["over_limit"]
-
-
-# --------------------------------------------------------------------------------------
 # Datetime features
 # --------------------------------------------------------------------------------------
-
-
-def test_datetime_columns_become_calendar_features_not_drops(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification")
-    assert result.plan.datetime == ["joined"]
-    assert "joined" not in result.plan.dropped
-
-    produced = [c for c in result.X_train.columns if c.startswith("joined_")]
-    for part in ("year", "month", "day", "dayofweek", "hour"):
-        assert f"joined_{part}" in produced
-    for part in ("month", "day", "dayofweek", "hour"):
-        assert f"joined_{part}_sin" in produced and f"joined_{part}_cos" in produced
 
 
 def test_cyclical_encoding_puts_december_next_to_january() -> None:
@@ -171,71 +60,6 @@ def test_a_blank_timestamp_produces_no_blank_features() -> None:
     stamps = pd.DataFrame({"t": pd.to_datetime(["2024-03-01", None, "2024-09-09"])})
     out = DatetimeFeatures().fit(stamps).transform(stamps)
     assert not out.isna().any().any()
-
-
-def test_datetime_features_map_back_to_their_source_column(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification")
-    derived = {k: v for k, v in result.feature_map.items() if k.startswith("joined_")}
-    assert derived and set(derived.values()) == {"joined"}
-
-
-# --------------------------------------------------------------------------------------
-# Leakage screen — flag, never drop
-# --------------------------------------------------------------------------------------
-
-
-def test_a_copy_of_the_target_is_flagged_and_excluded(frame) -> None:
-    """Spec §4c: a leaked column is excluded by default, not merely mentioned.
-
-    The asymmetry is the argument. Excluding a legitimate column costs one click to put
-    back; keeping a leaked one costs a model that scores well in testing and fails in
-    production, with the warning that would have prevented it sitting unread in a panel.
-    """
-    leaked = frame.copy()
-    rng = np.random.default_rng(0)
-    leaked["score"] = leaked["label"] * 100 + rng.normal(0, 0.01, len(leaked))
-
-    result = fit_preprocessing(
-        leaked, "label", "classification", screeners=[target_leakage_screen]
-    )
-
-    flagged = [f["column"] for f in result.flags]
-    assert "score" in flagged
-
-    flag = next(f for f in result.flags if f["column"] == "score")
-    assert abs(flag["correlation"]) >= LEAKAGE_CORRELATION
-    assert flag["severity"] == "critical"
-    assert flag["excluded"] is True
-    assert flag["can_reinclude"] is True, "the user must be able to put it back"
-
-    # Excluded, and out of the feature matrix entirely.
-    assert "score" in result.excluded
-    assert "score" not in result.plan.numeric
-    assert "score" not in result.X_train.columns
-
-
-def test_an_ordinary_feature_is_not_flagged(frame) -> None:
-    result = fit_preprocessing(
-        frame, "label", "classification", screeners=[target_leakage_screen]
-    )
-    assert result.flags == []
-
-
-def test_the_leakage_screen_reads_only_the_training_fold(frame) -> None:
-    """Planting a perfect copy in the held-out rows only must not trigger the screen."""
-    leaked = frame.copy()
-    leaked["sneaky"] = np.random.default_rng(2).normal(size=len(leaked))
-
-    result = fit_preprocessing(
-        leaked, "label", "classification", screeners=[target_leakage_screen]
-    )
-    test_rows = result.X_test.index
-    leaked.loc[test_rows, "sneaky"] = leaked.loc[test_rows, "label"].astype(float)
-
-    again = fit_preprocessing(
-        leaked, "label", "classification", screeners=[target_leakage_screen]
-    )
-    assert "sneaky" not in [f["column"] for f in again.flags]
 
 
 # --------------------------------------------------------------------------------------
@@ -320,70 +144,6 @@ def test_a_regression_target_has_no_class_balance() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# Identifier screen
-# --------------------------------------------------------------------------------------
-
-
-def test_identifiers_are_screened_out_on_the_training_fold(frame) -> None:
-    withid = frame.copy()
-    withid.insert(0, "record_id", [f"ID{i:05d}" for i in range(len(withid))])
-
-    result = fit_preprocessing(
-        withid, "label", "classification", screeners=[identifier_screen]
-    )
-    assert "record_id" in result.excluded
-    assert "record_id" not in result.X_train.columns
-
-
-def test_a_caller_exclusion_still_wins(frame) -> None:
-    result = fit_preprocessing(
-        frame, "label", "classification",
-        excluded={"amount": "you deselected this column"},
-        screeners=[identifier_screen],
-    )
-    assert result.plan.dropped["amount"] == "you deselected this column"
-
-
-# --------------------------------------------------------------------------------------
-# Log record shape
-# --------------------------------------------------------------------------------------
-
-
-def test_every_log_record_carries_the_spec_fields(frame) -> None:
-    result = fit_preprocessing(frame, "label", "classification")
-    assert result.log
-    for entry in result.log:
-        for field in ("step", "column", "action", "params", "reason", "before", "after"):
-            assert field in entry, f"{field} missing from {entry['stage']} record"
-        assert entry["reason"] and entry["reason"][0].isupper()
-        assert entry["before"]["n_columns"] >= 1
-        assert entry["after"]["n_columns"] >= 1
-
-
-def test_impute_records_claim_no_blanks_afterwards(frame) -> None:
-    holes = frame.copy()
-    holes.loc[holes.index[:40], "amount"] = np.nan
-    result = fit_preprocessing(holes, "label", "classification")
-
-    entry = next(e for e in result.log if e["stage"] == "impute" and "amount" in e["columns"])
-    assert entry["before"]["missing_values"] > 0
-    assert entry["after"]["missing_values"] == 0
-    assert not result.X_train.isna().any().any()
-
-
-def test_the_log_stays_json_serialisable_with_every_option(frame) -> None:
-    for scaler in ("standard", "minmax", "robust"):
-        for encoder in ("frequency", "target"):
-            result = fit_preprocessing(
-                frame, "label", "classification",
-                scaler=scaler, high_card_encoder=encoder,
-                screeners=[identifier_screen, target_leakage_screen],
-            )
-            json.dumps(result.log)
-            json.dumps(result.flags)
-
-
-# --------------------------------------------------------------------------------------
 # Date recognition on the way in
 # --------------------------------------------------------------------------------------
 
@@ -415,74 +175,6 @@ def test_only_genuine_dates_are_parsed_as_dates(values, should_convert) -> None:
         assert pd.api.types.is_datetime64_any_dtype(df["col"])
     else:
         assert df["col"].dtype == object
-
-
-def test_a_date_column_in_an_uploaded_csv_becomes_calendar_features() -> None:
-    """The end-to-end path: a CSV has no dtypes, so this only works if ingest parses."""
-    from app.services.ingest import read_upload
-
-    rng = np.random.default_rng(21)
-    n = 200
-    csv = pd.DataFrame({
-        "signed_up": pd.to_datetime("2022-01-01")
-        + pd.to_timedelta(rng.integers(0, 700, n), unit="D"),
-        "amount": rng.normal(100, 20, n),
-        "label": rng.choice([0, 1], n),
-    }).to_csv(index=False).encode("utf-8")
-
-    ingested = read_upload(csv, "dates.csv")
-    assert pd.api.types.is_datetime64_any_dtype(ingested.frame["signed_up"])
-    assert "signed_up" in ingested.datetime_columns
-
-    result = fit_preprocessing(ingested.frame, "label", "classification")
-    assert result.plan.datetime == ["signed_up"]
-    assert "signed_up_month_sin" in result.X_train.columns
-
-
-def test_the_exported_script_reproduces_the_apps_split_exactly() -> None:
-    """The script's whole claim. An off-by-one row makes it false.
-
-    ``test_size`` must be the value the run used, not one derived back from the row
-    counts: 179/891 rounds to 0.2009, and sklearn's ceiling on that is 180 rows, not
-    the 179 the app actually held out.
-    """
-    import re
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    from app.services.glassbox import export_script
-
-    rng = np.random.default_rng(1912)
-    n = 891  # a row count where the rounding bites
-    df = pd.DataFrame({
-        "amount": rng.normal(100, 15, n),
-        "tier": rng.choice(["a", "b", "c"], n),
-        "label": rng.choice([0, 1], n),
-    })
-
-    result = fit_preprocessing(df, "label", "classification", test_size=0.2)
-
-    workspace = Path(tempfile.mkdtemp())
-    csv = workspace / "data.csv"
-    df.to_csv(csv, index=False)
-
-    source = export_script(result, csv=str(csv), exp_id="t", seed=result.seed)
-    script = workspace / "prep.py"
-    script.write_text(source)
-
-    run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-
-    shapes = re.search(r"train: \((\d+), (\d+)\)\s+test: \((\d+), (\d+)\)", run.stdout)
-    assert shapes, run.stdout
-    train_rows, train_cols, test_rows, test_cols = (int(g) for g in shapes.groups())
-
-    assert train_rows == len(result.X_train)
-    assert test_rows == len(result.X_test)
-    assert train_cols == result.X_train.shape[1]
-    assert test_cols == result.X_test.shape[1]
 
 
 # --------------------------------------------------------------------------------------
@@ -690,7 +382,6 @@ def test_asking_for_a_sheet_that_is_not_there_lists_the_ones_that_are() -> None:
 
 def test_a_near_constant_column_is_treated_as_constant() -> None:
     """Spec §1. 99.4% one value carries almost nothing but costs a whole encoder."""
-    from app.services.glassbox import profile_frame
 
     frame = pd.read_csv(_fixture_path("id_and_constant"))
     kinds = {name: profile.kind for name, profile in profile_frame(frame).items()}

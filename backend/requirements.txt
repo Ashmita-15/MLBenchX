@@ -22,17 +22,6 @@ pyarrow==23.0.1          # parquet artifacts (spec §6) and parquet ingestion (�
 openpyxl==3.1.5          # xlsx ingestion (§1)
 charset-normalizer==3.4.6  # encoding fallback (§1)
 
-# Stage 6 explainability. The application computes its own Shapley values over source
-# columns (`services/shapley.py`), because the package has no way to treat the several
-# features one column was encoded into as a single player. The tests use the package as an
-# independent answer to check that arithmetic against.
-#
-# Installed with the numeric pins above as constraints, because the wheel's own
-# requirements are open-ended and would otherwise be free to move numpy. Verified on
-# macOS 12 / CPython 3.12 x86_64: a cp312-abi3 wheel with no numba in the dependency
-# chain, so nothing here is built from source.
-shap==0.54.1
-
 # --- web ------------------------------------------------------------------------------
 fastapi==0.141.1
 starlette==1.5.0

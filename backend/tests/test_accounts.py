@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import jwt
 import pandas as pd
@@ -15,13 +16,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
 from app import config
-from app.auth import mail, passwords, service
+from app.auth import mail, passwords
 from app.auth.middleware import COOKIE, PUBLIC
 from app.db import (
     AuthAttempt, AuthCode, AuthSession, Dataset, ExperimentRecord, SessionLocal, User, scope_to,
 )
-from app.main import SAMPLE_PATH, app
+from app.main import app
 
+SAMPLE = Path(__file__).parent / "fixtures" / "campus_records.csv"
 PASSWORD = "violet kettle orbit"
 
 
@@ -375,18 +377,17 @@ def owner_work() -> dict[str, str]:
     """One of everything, made by the usual test account."""
     client = TestClient(app)
     dataset = client.post(
-        "/api/datasets", files={"file": ("secret_owner.csv", SAMPLE_PATH.read_bytes(), "text/csv")}
+        "/api/datasets", files={"file": ("secret_owner.csv", SAMPLE.read_bytes(), "text/csv")}
     ).json()["id"]
     plan = client.post(f"/api/datasets/{dataset}/plan", json={"goal": "which students will fail"}).json()["id"]
     run = client.post(f"/api/plans/{plan}/run", json={"stream": "owners-private-token"}).json()["id"]
     job = client.post(f"/api/runs/{run}/training-jobs", json={"force": True}).json()["id"]
     workspace = client.post(f"/api/workspaces/from-dataset/{dataset}").json()["id"]
     compiled = client.post(f"/api/workspaces/{workspace}/compile", json={}).json()["compilation"]["id"]
-    legacy = client.post(f"/api/datasets/{dataset}/preprocess", json={}).json()["run_id"]
     models = client.get("/api/models")
     return {
         "dataset_id": dataset, "plan_id": plan, "run_id": run, "job_id": job,
-        "workspace_id": workspace, "compilation_id": compiled, "legacy": legacy,
+        "workspace_id": workspace, "compilation_id": compiled,
         "model_id": models.json()[0]["id"] if models.status_code == 200 else "none",
     }
 
@@ -401,15 +402,12 @@ def test_another_accounts_ids_do_not_exist(inbox, owner_work: dict[str, str]) ->
         names = re.findall(r"\{(\w+)", path)
         if not names or path == "/api/progress/{stream_id}" or path.startswith("/api/auth"):
             continue
-        variants = [ids["run_id"], ids["legacy"]] if "run_id" in names else [None]
-        for run in variants:
-            values = {**ids, **({"run_id": run} if run else {})}
-            url = re.sub(r"\{(\w+)[^}]*\}", lambda m: values.get(m.group(1), "models"), path)
-            answer = stranger.request(method, url, json={} if method in {"POST", "PUT"} else None)
-            # 422 is a body this loop did not know how to write; it read nothing.
-            assert answer.status_code in {404, 422, 405}, (method, url, answer.status_code, answer.text[:200])
-            assert "secret_owner" not in answer.text
-            checked += 1
+        url = re.sub(r"\{(\w+)[^}]*\}", lambda m: ids.get(m.group(1), "models"), path)
+        answer = stranger.request(method, url, json={} if method in {"POST", "PUT"} else None)
+        # 422 is a body this loop did not know how to write; it read nothing.
+        assert answer.status_code in {404, 422, 405}, (method, url, answer.status_code, answer.text[:200])
+        assert "secret_owner" not in answer.text
+        checked += 1
     assert checked > 30
     assert owner.get(f"/api/datasets/{owner_work['dataset_id']}").status_code == 200
 
@@ -434,7 +432,7 @@ def test_a_stored_result_is_not_shared_between_accounts(inbox, owner_work: dict[
     """The same file, uploaded by somebody else, says nothing about the first upload."""
     stranger = join(inbox, "samefile@example.com")
     dataset = stranger.post(
-        "/api/datasets", files={"file": ("mine.csv", SAMPLE_PATH.read_bytes(), "text/csv")}
+        "/api/datasets", files={"file": ("mine.csv", SAMPLE.read_bytes(), "text/csv")}
     ).json()["id"]
     plan = stranger.post(f"/api/datasets/{dataset}/plan", json={"goal": "which students will fail"}).json()["id"]
     run = stranger.post(f"/api/plans/{plan}/run").json()
@@ -482,7 +480,7 @@ def test_deleting_an_account_removes_everything_it_made(inbox) -> None:
 
     client = join(inbox, "leaving@example.com")
     dataset = client.post(
-        "/api/datasets", files={"file": ("bye.csv", SAMPLE_PATH.read_bytes(), "text/csv")}
+        "/api/datasets", files={"file": ("bye.csv", SAMPLE.read_bytes(), "text/csv")}
     ).json()["id"]
     plan = client.post(f"/api/datasets/{dataset}/plan", json={"goal": "which students will fail"}).json()["id"]
     run = client.post(f"/api/plans/{plan}/run", json={"stream": "leaving-token"}).json()["id"]
@@ -519,7 +517,7 @@ def test_edited_code_cannot_read_stored_files(tmp_path) -> None:
     storage.put("datasets/probe.csv", b"private")
     paths = [
         str(storage.path_for("datasets/probe.csv")),
-        str(SAMPLE_PATH),
+        str(SAMPLE),
     ]
     if config.DATABASE_URL.startswith("sqlite"):  # PostgreSQL's own files: test_postgres
         paths.append(config.DATABASE_URL.removeprefix("sqlite:///"))
@@ -552,7 +550,7 @@ def test_work_from_before_accounts_can_be_claimed(clean_db, inbox) -> None:
     from app.auth.claim import claim
 
     TestClient(app).post(
-        "/api/datasets", files={"file": ("old.csv", SAMPLE_PATH.read_bytes(), "text/csv")}
+        "/api/datasets", files={"file": ("old.csv", SAMPLE.read_bytes(), "text/csv")}
     )
     client = join(inbox, "claims@example.com")
     assert client.get("/api/datasets").json() == []

@@ -20,7 +20,7 @@ from app.config import TRAINING_CONCURRENCY
 from app.main import app
 from app.services.ingest import read_upload
 
-SAMPLE = Path(__file__).resolve().parent.parent / "app" / "sample" / "campus_records.csv"
+SAMPLE = Path(__file__).resolve().parent / "fixtures" / "campus_records.csv"
 
 
 @pytest.fixture(scope="module")

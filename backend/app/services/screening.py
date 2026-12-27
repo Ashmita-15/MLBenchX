@@ -6,11 +6,11 @@ and would be scaled into a feature. Text keys are caught by the free-text rule; 
 ones are not.
 
 Rather than change the profiling rules, this module finds those columns and hands them
-to ``fit_preprocessing`` through its ``screeners`` argument. The reason travels with the
+to :func:`app.plan.propose` through its ``screeners`` argument. The reason travels with the
 column, so the user still sees why it went.
 
 Every screen here is a *measurement*, which is why they run inside
-:func:`~app.services.glassbox.fit_preprocessing` on the training fold rather than on the
+:func:`app.plan.propose` on the training fold rather than on the
 uploaded frame. A uniqueness rate computed over rows the model will later be tested on
 is a decision informed by held-out data, however indirectly.
 
@@ -356,10 +356,10 @@ def correlated_pairs(df: pd.DataFrame, threshold: float = HIGH_CORRELATION) -> l
 def identifier_screen(
     X_train: pd.DataFrame, y_train: pd.Series
 ) -> tuple[dict[str, str], list[dict]]:
-    """:data:`~app.services.glassbox.Screener` wrapper around :func:`find_identifier_columns`.
+    """:data:`app.plan.Screener` wrapper around :func:`find_identifier_columns`.
 
     ``y_train`` is unused — an identifier is recognisable from the feature alone — but
     the signature is shared by every screen so they are interchangeable in the list
-    ``fit_preprocessing`` is given.
+    ``propose`` is given.
     """
     return find_identifier_columns(X_train), []

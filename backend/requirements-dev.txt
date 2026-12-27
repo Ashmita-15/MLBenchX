@@ -7,3 +7,4 @@
 pytest==9.1.1
 pytest-cov==7.1.0
 httpx==0.28.1            # FastAPI TestClient transport
+shap==0.54.1             # An independent answer to check services/shapley.py against

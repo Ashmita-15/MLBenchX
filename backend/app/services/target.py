@@ -25,7 +25,6 @@ __all__ = [
     "TargetGuess",
     "detect_target",
     "describe_task",
-    "summarise_values",
     "class_balance",
 ]
 
@@ -285,7 +284,3 @@ def class_balance(series: pd.Series) -> dict | None:
     }
 
 
-def summarise_values(series: pd.Series, limit: int = 8) -> dict[str, int]:
-    """Value counts for a label column, for the "what we found" band."""
-    counts = series.value_counts(dropna=True).head(limit)
-    return {str(key): int(value) for key, value in counts.items()}

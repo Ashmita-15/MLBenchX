@@ -8,7 +8,7 @@ import { OtherResults } from "./RunNotice";
 import { Button, ButtonLink } from "./ui";
 
 /** What a page shows instead of its evidence. Spread onto `Page`. */
-export type PageState = { headline: string; description?: ReactNode; actions?: ReactNode; visual?: undefined; fill: true };
+type PageState = { headline: string; description?: ReactNode; actions?: ReactNode; visual?: undefined; fill: true };
 
 /**
  * The state of a results page that has nothing to show yet, or null when it does.

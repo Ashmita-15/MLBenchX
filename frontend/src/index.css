@@ -30,11 +30,9 @@
   --color-on-accent: #ffffff;
   --color-accent-hover: #1b2999;
   --color-accent-surface: #e2e7ff;
-  --color-accent-border: #b3bdf5;
 
   --color-good: #1b7444;
   --color-good-surface: #edf6f0;
-  --color-good-border: #b7d9c5;
   --color-warn: #875500;
   --color-warn-surface: #fdf6e7;
   --color-warn-border: #e8d09a;
@@ -43,14 +41,12 @@
   --color-danger-border: #ecc0bc;
   --color-info: #35588f;
   --color-info-surface: #e6eafc;
-  --color-info-border: #c5d3e8;
 
   /* Data series. This trio passes the all-pairs colour-vision check on the panel; orange
      and aqua sit under 3:1 against it, so every chart using them also prints its values. */
   --color-series-1: #2638c9;
   --color-series-2: #f47230;
   --color-series-3: #00b894;
-  --color-mark-muted: #b9bbc2;
   --color-grid: #dde2f5;
 
   /* One blue field. Gold is the main action and the thing being asked about; coral is wrong. */

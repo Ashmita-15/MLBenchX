@@ -23,7 +23,7 @@ reason is stated, and the switch is yours.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -38,7 +38,6 @@ from app.config import (
 )
 
 __all__ = [
-    "StepId",
     "StepConfig",
     "MissingValuesStep",
     "DuplicatesStep",
@@ -70,16 +69,6 @@ STEP_ORDER: tuple[str, ...] = (
     "imbalance",
 )
 
-StepId = Literal[
-    "data_types",
-    "missing_values",
-    "duplicates",
-    "outliers",
-    "encoding",
-    "scaling",
-    "feature_selection",
-    "imbalance",
-]
 
 #: What each step is called in the interface, and the one-line description under it.
 STEP_LABELS: dict[str, tuple[str, str]] = {
@@ -288,4 +277,3 @@ class PipelineConfig(BaseModel):
         return [s for s in STEP_ORDER if not self.step(s).enabled]
 
 
-Annotated_PipelineConfig = Annotated[PipelineConfig, Field(description="Pipeline configuration")]

@@ -19,8 +19,7 @@ interface can offer exactly those and nothing nonsensical — no "one-hot encode
 float, no "take the median" on a string.
 
 **Data-dependent decisions are made on the training fold only.** :func:`propose` splits
-before it measures, for the same reason :func:`~app.services.glassbox.fit_preprocessing`
-does: a missing rate or a cardinality computed over rows the model will later be tested
+before it measures: a missing rate or a cardinality computed over rows the model will later be tested
 on is a decision informed by held-out data. The plan therefore carries the seed and
 test size it was proposed under, and executing it re-creates exactly that split.
 
@@ -32,7 +31,7 @@ anything.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -639,4 +638,3 @@ def propose(
     )
 
 
-AnnotatedPlan = Annotated[PreprocessingPlan, Field(description="A preprocessing plan")]

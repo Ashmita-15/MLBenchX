@@ -63,7 +63,6 @@ __all__ = [
     "carry_out",
     "execute_run",
     "artifact_key",
-    "delete_run_artifacts",
 ]
 
 #: Artifact name -> the filename it is stored under. The names are the contract: §6 of
@@ -133,6 +132,11 @@ def propose_for_dataset(
         raise PlanningError(
             f"Every row is blank in {guess.column}, so there is nothing to predict. "
             "Choose a different column."
+        )
+    if frame[guess.column].nunique(dropna=True) < 2:
+        raise PlanningError(
+            f"Every row has the same value in {guess.column}, so there is nothing to "
+            "predict. Choose a different column."
         )
 
     task = describe_task(frame[guess.column])
@@ -796,18 +800,3 @@ def execute_run(run_id: str, streams: Sequence[str] = ()) -> str:
         session.close()
 
 
-def delete_run_artifacts(run: Run) -> list[str]:
-    """Remove a run's stored artifacts. Returns the keys that could not be removed.
-
-    Missing files are not failures — the point is that the key is gone afterwards, and
-    a key that was never written is already in that state.
-    """
-    storage = get_storage()
-    failed: list[str] = []
-    for key in (run.artifacts or {}).values():
-        try:
-            storage.delete(key)
-        except Exception:
-            if storage.exists(key):
-                failed.append(key)
-    return failed

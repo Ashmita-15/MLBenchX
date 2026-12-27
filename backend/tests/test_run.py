@@ -337,23 +337,3 @@ def test_a_row_never_names_an_artifact_that_is_not_stored(client, run) -> None:
             assert storage.exists(key), f"{name} is recorded at {key} but not stored"
     finally:
         session.close()
-
-
-# --------------------------------------------------------------------------------------
-# The run resource shares its URL with the older one
-# --------------------------------------------------------------------------------------
-
-
-def test_an_older_preprocess_run_id_still_returns_its_own_document(client, dataset_id) -> None:
-    """Backward compatibility: the two id spaces are disjoint, so both can be served."""
-    legacy = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"goal": "predict Survived"}
-    ).json()
-
-    fetched = client.get(f"/api/runs/{legacy['run_id']}")
-    assert fetched.status_code == 200
-    body = fetched.json()
-    assert body["run_id"] == legacy["run_id"]
-    assert "steps" in body
-    # It is the old document, not the new resource.
-    assert "plan_version" not in body

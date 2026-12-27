@@ -38,11 +38,11 @@ export type Label = {
   width?: number;
   height?: number;
 };
-export type Formation = { dots: Float32Array; labels: Label[] };
+type Formation = { dots: Float32Array; labels: Label[] };
 
 const ids = ROWS.map((_, index) => index);
-export const TRAINING = ids.filter((index) => ROWS[index].fold !== null);
-export const HELD_OUT = ids.filter((index) => ROWS[index].fold === null);
+const TRAINING = ids.filter((index) => ROWS[index].fold !== null);
+const HELD_OUT = ids.filter((index) => ROWS[index].fold === null);
 const NO_AGE = TRAINING.filter((index) => ROWS[index].age === null);
 const WITH_AGE = TRAINING.filter((index) => ROWS[index].age !== null);
 /** The training median, 28.5, sits in the bin for ages 25 to 29. */

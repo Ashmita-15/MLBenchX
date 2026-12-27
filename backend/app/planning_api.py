@@ -232,7 +232,7 @@ def propose_plan(
     """Decide what to do with every column, and say why — without executing anything.
 
     This is the route the specification's propose→review→execute cycle starts from, and
-    the reason it exists separately from ``/preprocess``: a user is owed the chance to
+    the reason it is separate from running: a user is owed the chance to
     disagree with a decision before it is applied to their data.
 
     Proposing again writes a further version rather than replacing the current one, so a

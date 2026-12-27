@@ -10,7 +10,6 @@ fails, so these tests assert the shape end to end rather than grepping the sourc
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 import pandas as pd
@@ -155,9 +154,7 @@ def test_blank_cells_survive_a_semicolon_file_and_are_filled(client) -> None:
 
 def test_the_bundled_sample_is_semicolon_and_compiles_to_many_columns(client) -> None:
     """The demo file is the one that exposed the bug; it is the one worth pinning."""
-    sample = Path(__file__).resolve().parents[1] / "app" / "sample" / "campus_records.csv"
-    if not sample.exists():  # pragma: no cover - the file ships with the app
-        pytest.skip("bundled sample not present")
+    sample = Path(__file__).resolve().parent / "fixtures" / "campus_records.csv"
 
     dataset = _upload(client, sample.read_bytes(), "campus_records.csv")
     assert dataset["delimiter"] == ";"

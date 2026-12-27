@@ -35,9 +35,9 @@ import { num as readable } from "../lib/format";
 export const MISSING = "(missing)";
 
 /** A row of the before/after table: one input value and what it becomes. */
-export type Mapping = { from: string; to: string[] };
+type Mapping = { from: string; to: string[] };
 
-export type TransformationShape = {
+type TransformationShape = {
   /** The output column names, in the order the pipeline produces them. */
   outputs: string[];
   /** Example rows, drawn from the reader's own data. Empty when none can be shown. */

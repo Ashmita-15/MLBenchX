@@ -189,7 +189,7 @@ export function Distribution({
 // Model comparison
 // ---------------------------------------------------------------------------------
 
-export type ModelPoint = {
+type ModelPoint = {
   family: string;
   label: string;
   train: number | null;
@@ -421,7 +421,7 @@ export function FoldChart({ scores, mean, metric }: { scores: number[]; mean: nu
 // Tuning
 // ---------------------------------------------------------------------------------
 
-export type TryPoint = { trial: number; score: number };
+type TryPoint = { trial: number; score: number };
 
 /** Every set of settings tried, in order, against the ones the model already had. */
 export function TuningTries({ points, current, best, metric }: { points: TryPoint[]; current: number | null; best: number | null; metric: string }) {

@@ -41,7 +41,7 @@ const LEGACY: Record<string, Section> = {
   workspace: "pipeline",
 };
 
-export function parseHash(hash: string): Route {
+function parseHash(hash: string): Route {
   const [path, search = ""] = hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean);
   const query = new URLSearchParams(search);

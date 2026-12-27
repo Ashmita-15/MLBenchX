@@ -6,7 +6,7 @@
  * fold scores and confusion matrix exactly. Passenger names are left out.
  */
 
-export type Row = {
+type Row = {
   survived: boolean;
   female: boolean;
   cabinClass: number;

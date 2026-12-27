@@ -31,21 +31,12 @@ import pandas as pd
 
 from app.config import (
     HIGH_CORRELATION,
-    MAX_MISSING_RATE,
-    OUTLIER_IQR_MULTIPLIER,
 )
 from app.pipeline import STEP_LABELS, PipelineConfig
 
 __all__ = ["assess_disable", "step_facts", "ImpactReport"]
 
 ImpactReport = dict[str, Any]
-
-#: How serious it is to switch a step off, given what it is currently doing.
-#:
-#: ``blocking`` is reserved for the case where downstream code will actually raise —
-#: not "results may be worse", but "this will not run". Using it for anything softer
-#: would make it worthless the first time a user disabled a step and nothing broke.
-_SEVERITIES = ("none", "low", "moderate", "high", "blocking")
 
 
 def _numeric_columns(df: pd.DataFrame, target: str | None) -> list[str]:

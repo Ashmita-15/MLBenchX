@@ -2,7 +2,7 @@
 
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
 
-export const INPUT = `h-12 w-full rounded-control border border-line-strong bg-white px-3.5 text-body text-text
+const INPUT = `h-12 w-full rounded-control border border-line-strong bg-white px-3.5 text-body text-text
   placeholder:text-faint hover:border-faint aria-invalid:border-danger`;
 
 export function TextField({

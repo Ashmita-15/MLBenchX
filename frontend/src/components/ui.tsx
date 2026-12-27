@@ -21,7 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 
-export type Tone = "neutral" | "good" | "warn" | "danger" | "info" | "accent";
+type Tone = "neutral" | "good" | "warn" | "danger" | "info" | "accent";
 
 // ---------------------------------------------------------------------------------
 // Buttons
@@ -555,7 +555,7 @@ export function SubHeading({ children, aside }: { children: ReactNode; aside?: R
   );
 }
 
-export type MetricItem = { label: ReactNode; value: ReactNode; note?: ReactNode; tone?: Tone };
+type MetricItem = { label: ReactNode; value: ReactNode; note?: ReactNode; tone?: Tone };
 
 /** The headline numbers of a screen, set large on the page rather than boxed. */
 export function MetricStrip({ items }: { items: MetricItem[] }) {

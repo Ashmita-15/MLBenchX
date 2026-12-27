@@ -54,7 +54,6 @@ def test_uploading_a_dataset_records_what_it_is(client) -> None:
     assert body["n_columns"] == 13
     assert 0 <= body["health_score"] <= 100
     assert body["project_id"] == "default"
-    assert body["runs"] == []
     assert "Survived" in body["columns"]
 
 
@@ -88,9 +87,7 @@ def test_a_bad_upload_is_refused_with_an_explanation(client, payload, name) -> N
 def test_an_oversized_upload_is_refused_before_it_is_parsed(client) -> None:
     """The cap is enforced from Content-Length, so the body is never spooled."""
     response = client.post(
-        "/api/analyse",
-        files={"file": ("huge.csv", b"x" * (51 * 1024 * 1024), "text/csv")},
-        data={"goal": "anything"},
+        "/api/datasets", files={"file": ("huge.csv", b"x" * (51 * 1024 * 1024), "text/csv")}
     )
     assert response.status_code == 413
     assert "larger than" in response.json()["error"]
@@ -134,235 +131,59 @@ def test_no_deduction_exceeds_its_cap(client, dataset_id) -> None:
 
 
 # --------------------------------------------------------------------------------------
-# Preprocess
+# Planning and running, as one journey
 # --------------------------------------------------------------------------------------
 
 
-def test_preprocessing_returns_the_whole_explanation(client, dataset_id) -> None:
-    response = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "goal": "who survived"},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-
-    assert body["dataset_id"] == dataset_id
-    assert body["target"]["column"] == "Survived"
-    assert body["target"]["task"] == "binary classification"
-    assert body["result"]["train_rows"] + body["result"]["test_rows"] == 891
-    assert body["result"]["features"] > 0
-    assert body["steps"][0]["stage"] == "split", "the split is shown first"
-    assert body["options"]["scaler"] == "standard"
+def _plan(client, dataset_id: str, **body) -> dict:
+    response = client.post(f"/api/datasets/{dataset_id}/plan", json={"target": "Survived", **body})
+    assert response.status_code in {200, 201}, response.text
+    return response.json()
 
 
-def test_the_split_is_eighty_twenty(client, dataset_id) -> None:
-    body = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
-    assert body["result"]["test_rows"] == pytest.approx(891 * 0.2, abs=1)
+def _columns(plan: dict) -> dict[str, dict]:
+    return {entry["column"]: entry for entry in plan["columns"]}
 
 
-def test_identifiers_are_set_aside_with_a_reason(client, dataset_id) -> None:
-    body = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
+def test_a_dataset_goes_from_upload_to_a_run(client, dataset_id) -> None:
+    plan = _plan(client, dataset_id)
+    run = client.post(f"/api/plans/{plan['id']}/run").json()
 
-    dropped = {item["column"]: item["reason"] for item in body["dropped"]}
-    assert "PassengerId" in dropped or "Ticket" in dropped
-    for reason in dropped.values():
-        assert reason.endswith(".") or reason.endswith("for now.")
+    assert run["split"]["train_rows"] + run["split"]["test_rows"] == 891
+    assert run["split"]["test_rows"] == pytest.approx(891 * 0.2, abs=1)
+    assert run["n_features"] > 0
 
 
-def test_a_mostly_blank_column_is_dropped_for_being_blank(client, dataset_id) -> None:
-    body = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
-    dropped = {item["column"]: item["reason"] for item in body["dropped"]}
-    # Cabin is 78% missing in the fixture, over the 60% threshold.
-    assert "Cabin" in dropped
-    assert "blank" in dropped["Cabin"].lower()
-
-
-@pytest.mark.parametrize("scaler", ["standard", "minmax", "robust"])
-def test_every_scaler_is_accepted_and_echoed(client, dataset_id, scaler) -> None:
-    body = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": scaler},
-    ).json()
-    assert body["options"]["scaler"] == scaler
-
-
-@pytest.mark.parametrize("encoder", ["frequency", "target"])
-def test_every_high_card_encoder_is_accepted(client, dataset_id, encoder) -> None:
-    body = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "high_card_encoder": encoder},
-    ).json()
-    assert body["options"]["high_card_encoder"] == encoder
-
-
-def test_an_unknown_option_is_a_422_not_a_500(client, dataset_id) -> None:
-    response = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": "quantile"},
-    )
-    assert response.status_code == 422
+def test_columns_left_out_say_why(client, dataset_id) -> None:
+    columns = _columns(_plan(client, dataset_id))
+    # Cabin is 78% blank in this file, over the 60% limit; the others name a passenger.
+    assert columns["Cabin"]["action"] == "drop" and "%" in columns["Cabin"]["reason"]
+    left_out = {name for name, entry in columns.items() if entry["action"] == "drop"}
+    assert "PassengerId" in left_out or "Ticket" in left_out
+    assert all(columns[name]["reason"].strip() for name in left_out)
 
 
 def test_an_unknown_target_is_a_400_with_advice(client, dataset_id) -> None:
-    response = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Nonexistent"}
-    )
+    response = client.post(f"/api/datasets/{dataset_id}/plan", json={"target": "Nonexistent"})
     assert response.status_code == 400
     assert "Pick one from the list" in response.json()["error"]
 
 
-def test_preprocessing_twice_keeps_both_runs(client, dataset_id) -> None:
-    first = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": "standard"},
-    ).json()
-    second = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": "robust"},
-    ).json()
-
-    assert first["run_id"] != second["run_id"]
-    runs = client.get(f"/api/datasets/{dataset_id}").json()["runs"]
-    assert len(runs) == 2
-    assert {r["scaler"] for r in runs} == {"standard", "robust"}
-
-
-# --------------------------------------------------------------------------------------
-# Log
-# --------------------------------------------------------------------------------------
-
-
-def test_the_log_is_ordered_and_carries_every_spec_field(client, dataset_id) -> None:
-    client.post(f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"})
-    body = client.get(f"/api/datasets/{dataset_id}/preprocess/log").json()
-
-    assert body["dataset_id"] == dataset_id
-    assert body["target"] == "Survived"
-    assert body["fitted_on"] == "train_fold_only"
-
-    entries = body["entries"]
-    assert entries
-    assert [e["step"] for e in entries] == list(range(1, len(entries) + 1))
-    for entry in entries:
-        assert entry["action"]
-        assert entry["column"]
-        assert entry["reason"]
-        assert entry["before"]["n_columns"] >= 1
-        assert entry["after"]["n_columns"] >= 1
-
-
-def test_the_log_can_be_fetched_for_a_specific_run(client, dataset_id) -> None:
-    first = client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": "minmax"},
-    ).json()
-    client.post(
-        f"/api/datasets/{dataset_id}/preprocess",
-        json={"target": "Survived", "scaler": "robust"},
-    )
-
-    body = client.get(
-        f"/api/datasets/{dataset_id}/preprocess/log", params={"run_id": first["run_id"]}
-    ).json()
-    assert body["run_id"] == first["run_id"]
-    assert any(e["action"] == "scale_minmax" for e in body["entries"])
-
-
-def test_asking_for_a_log_before_preprocessing_says_so(client, dataset_id) -> None:
-    response = client.get(f"/api/datasets/{dataset_id}/preprocess/log")
-    assert response.status_code == 404
-    assert "preprocess" in response.json()["error"]
-
-
-# --------------------------------------------------------------------------------------
-# Runs and downloads
-# --------------------------------------------------------------------------------------
-
-
-def test_a_run_can_be_read_back_unchanged(client, dataset_id) -> None:
-    created = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
-    fetched = client.get(f"/api/runs/{created['run_id']}").json()
-    assert fetched["run_id"] == created["run_id"]
-    assert fetched["steps"] == created["steps"]
-
-
-def test_the_prepared_data_downloads_as_csv(client, dataset_id) -> None:
-    run = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
-    response = client.get(f"/api/runs/{run['run_id']}/data.csv")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/csv")
-    header = response.text.splitlines()[0]
-    assert "Survived" in header
-    assert len(response.text.splitlines()) == run["result"]["train_rows"] + 1
-
-
-def test_the_exported_script_is_valid_python(client, dataset_id) -> None:
-    run = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"target": "Survived"}
-    ).json()
-    source = client.get(f"/api/runs/{run['run_id']}/script.py").text
-
-    compile(source, "exported.py", "exec")
-    assert "train_test_split" in source
-    # The split must appear before the fit in the generated file, not just in ours.
-    assert source.index("train_test_split(") < source.index("fit_transform")
-
-
-def test_a_filename_cannot_inject_a_header(client) -> None:
-    hostile = 'evil";\r\nX-Injected: yes.csv'
+def test_a_hostile_filename_cannot_inject_a_header(client) -> None:
     with TITANIC.open("rb") as handle:
         dataset = client.post(
-            "/api/datasets", files={"file": (hostile, handle, "text/csv")}
+            "/api/datasets",
+            files={"file": ('evil";\r\nX-Injected: yes.csv', handle, "text/csv")},
         ).json()
-    run = client.post(
-        f"/api/datasets/{dataset['id']}/preprocess", json={"target": "Survived"}
-    ).json()
+    workspace = client.post(f"/api/workspaces/from-dataset/{dataset['id']}").json()
 
-    response = client.get(f"/api/runs/{run['run_id']}/data.csv")
+    response = client.get(f"/api/workspaces/{workspace['id']}/download/original")
+
+    assert response.status_code == 200, response.text
     disposition = response.headers["content-disposition"]
     assert "X-Injected" not in response.headers
     assert '"' not in disposition.split("filename=")[1].strip('"')
     assert "\r" not in disposition and "\n" not in disposition
-
-
-# --------------------------------------------------------------------------------------
-# The single-call shortcuts the UI uses
-# --------------------------------------------------------------------------------------
-
-
-def test_analyse_does_everything_in_one_call(client) -> None:
-    with TITANIC.open("rb") as handle:
-        response = client.post(
-            "/api/analyse",
-            files={"file": ("titanic.csv", handle, "text/csv")},
-            data={"goal": "who survived"},
-        )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["target"]["column"] == "Survived"
-    assert body["profile"]["columns"]
-    assert body["steps"]
-    # The shortcut must leave the same durable trace as the long way round.
-    assert client.get(f"/api/datasets/{body['dataset_id']}").status_code == 200
-    assert client.get(f"/api/datasets/{body['dataset_id']}/preprocess/log").status_code == 200
-
-
-def test_the_bundled_example_still_works(client) -> None:
-    body = client.post("/api/example", data={"goal": "which students will fail"}).json()
-    assert body["steps"][0]["stage"] == "split"
-    assert body["result"]["features"] > 0
 
 
 def test_health_says_only_that_the_server_is_up(client, dataset_id) -> None:

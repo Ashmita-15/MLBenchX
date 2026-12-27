@@ -617,11 +617,6 @@ def _run_config(
     return assess(result.frame, config.target).score, result.frame
 
 
-def _score_of(config: PipelineConfig, workspace: Workspace) -> int | None:
-    """Health alone, for callers that do not need the frame."""
-    return _run_config(config, workspace)[0]
-
-
 # --------------------------------------------------------------------------------------
 # Compiling
 # --------------------------------------------------------------------------------------

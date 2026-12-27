@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db import Compilation, Dataset, Plan, PreprocessingRun, Run, SessionLocal, Workspace
+from app.db import Dataset, Plan, Run, SessionLocal, Workspace
 from app.main import app
 from app.storage import get_storage
 
@@ -83,7 +83,7 @@ def test_a_malformed_request_names_the_fields_that_were_wrong(client) -> None:
     dataset_id = _upload(client)
 
     response = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"test_size": "not a number"}
+        f"/api/datasets/{dataset_id}/plan", json={"goal": ["not text"]}
     )
 
     assert response.status_code == 422
@@ -92,7 +92,7 @@ def test_a_malformed_request_names_the_fields_that_were_wrong(client) -> None:
     assert body["code"] == "validation_error"
     # The per-field list is the useful part of a validation failure, and it survives.
     fields = body["detail"]["fields"]
-    assert fields and any("test_size" in field["field"] for field in fields)
+    assert fields and any("goal" in field["field"] for field in fields)
     assert all({"field", "problem"} == set(field) for field in fields)
 
 
@@ -101,7 +101,7 @@ def test_the_three_error_categories_are_distinguishable(client) -> None:
     dataset_id = _upload(client)
 
     malformed = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"test_size": 99}
+        f"/api/datasets/{dataset_id}/plan", json={"goal": 99}
     ).json()
     user_error = client.post(
         "/api/datasets", files={"file": ("x.csv", b"a,b\n", "text/csv")}
@@ -136,7 +136,6 @@ def test_deleting_a_dataset_removes_everything_derived_from_it(client) -> None:
         f"/api/datasets/{dataset_id}/plan", json={"goal": "predict Survived"}
     ).json()
     run = client.post(f"/api/plans/{plan['id']}/run").json()
-    client.post(f"/api/datasets/{dataset_id}/preprocess", json={"goal": "predict Survived"})
     workspace = client.post(f"/api/workspaces/from-dataset/{dataset_id}").json()
 
     response = client.delete(f"/api/datasets/{dataset_id}")
@@ -160,7 +159,6 @@ def test_deletion_leaves_no_rows_behind_in_any_table(client) -> None:
         f"/api/datasets/{dataset_id}/plan", json={"goal": "predict Survived"}
     ).json()
     client.post(f"/api/plans/{plan['id']}/run")
-    client.post(f"/api/datasets/{dataset_id}/preprocess", json={"goal": "predict Survived"})
     client.post(f"/api/workspaces/from-dataset/{dataset_id}")
 
     client.delete(f"/api/datasets/{dataset_id}")
@@ -171,7 +169,6 @@ def test_deletion_leaves_no_rows_behind_in_any_table(client) -> None:
         for model, column in (
             (Plan, Plan.dataset_id),
             (Run, Run.dataset_id),
-            (PreprocessingRun, PreprocessingRun.dataset_id),
             (Workspace, Workspace.dataset_id),
         ):
             left = session.query(model).filter(column == dataset_id).count()
@@ -315,13 +312,9 @@ def test_the_ingest_check_is_always_labelled_as_not_the_health_score(client) -> 
     dataset_id = _upload(client)
 
     profile = client.get(f"/api/datasets/{dataset_id}/profile").json()
-    analysis = client.post(
-        f"/api/datasets/{dataset_id}/preprocess", json={"goal": "predict Survived"}
-    ).json()
 
-    for block in (profile["quality"], analysis["quality"]):
-        assert "not the workspace health score" in block["label"]
-        assert 0 <= block["score"] <= 100
+    assert "not the workspace health score" in profile["quality"]["label"]
+    assert 0 <= profile["quality"]["score"] <= 100
 
 
 def test_the_workspace_reports_the_six_dimension_score(client) -> None:

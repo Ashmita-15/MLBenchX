@@ -549,19 +549,7 @@ export type AdvisorBlock = {
   task?: { deterministic: string; adopted: string; proposed: string | null };
 };
 
-/** Whether the advisory layer is usable, and what it has cost. Never carries the key
- *  or anything derived from it. */
-export type AdvisorStatus = {
-  available: boolean;
-  enabled: boolean;
-  model: string;
-  reason: string;
-  calls: number;
-  cache_hits: number;
-  errors: number;
-};
-
-export type DriftFeature = {
+type DriftFeature = {
   column: string;
   statistic: number;
   p_value: number;
@@ -974,7 +962,7 @@ export type DatasetProfile = {
 export type Account = { id: string; email: string };
 /** `console` means the server has no mail set up and prints codes in its own terminal. */
 export type Delivery = "email" | "console";
-export type Me = { user: Account | null; delivery: Delivery };
+type Me = { user: Account | null; delivery: Delivery };
 /** A code is on its way. The ticket ties it to this browser. */
 export type PendingCode = { ticket: string; email: string; minutes: number; delivery: Delivery };
 
@@ -1337,8 +1325,6 @@ export const api = {
       json({ source }),
     ),
 
-  compilations: (id: string) => request<Compilation[]>(`/api/workspaces/${id}/compilations`),
-
   health: (id: string) => request<Health>(`/api/workspaces/${id}/health`),
 
   history: (id: string) => request<HistoryItem[]>(`/api/workspaces/${id}/history`),
@@ -1379,9 +1365,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force }),
     }),
-
-  /** Whether the advisor is on, and what it has done. Safe to call at any time. */
-  advisorStatus: () => request<AdvisorStatus>("/api/advisor/status"),
 
   /** Go back to the target measured from the file, and stop re-offering the advice.
    *  Writes a new plan version, so taking the advice again is still in the history. */

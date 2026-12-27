@@ -24,7 +24,7 @@
 import type { HealthDimension } from "../api";
 
 /** One measured line. */
-export type HealthFact = {
+type HealthFact = {
   label: string;
   value: string;
   meaning?: string;
@@ -32,9 +32,9 @@ export type HealthFact = {
 };
 
 /** A named column with what was measured about it. */
-export type ColumnFinding = { column: string; detail: string };
+type ColumnFinding = { column: string; detail: string };
 
-export type DimensionEvidence = {
+type DimensionEvidence = {
   facts: HealthFact[];
   /** The heading over `columns`, when there are any. */
   columnsHeading?: string;

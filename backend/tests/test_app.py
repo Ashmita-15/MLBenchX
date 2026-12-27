@@ -1,20 +1,20 @@
 """Tests for the application layer: reading files, guessing the target, and the API.
 
-The preprocessing engine has its own suite in ``test_glassbox.py``. These cover the
+Planning and running have their own suites in ``test_plan.py`` and ``test_runner.py``. These cover the
 things that sit on top of it — the parts that touch whatever a user actually uploads,
 which is where the surprises live.
 """
 
 from __future__ import annotations
 
-import io
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import SAMPLE_PATH, app
+from app.main import app
 from app.services.ingest import IngestError, read_upload
 from app.services.screening import find_identifier_columns
 from app.services.target import detect_target
@@ -167,106 +167,39 @@ def test_a_continuous_measurement_is_not_mistaken_for_a_key() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# The API
+# The messy example file, through the API
 # --------------------------------------------------------------------------------------
 
-
-def test_the_example_endpoint_returns_a_complete_readable_analysis() -> None:
-    response = client.post("/api/example", data={"goal": "which students will fail"})
-    assert response.status_code == 200
-    body = response.json()
-
-    assert body["target"]["column"] == "has_backlog"
-    assert body["target"]["task"] == "binary classification"
-    assert body["result"]["train_rows"] > body["result"]["test_rows"] > 0
-
-    steps = body["steps"]
-    assert 5 <= len(steps) <= 8, "the mentor has to read these in five minutes"
-    assert [s["n"] for s in steps] == list(range(1, len(steps) + 1))
-
-    # The split is its own step and comes first, because that is the order it happened in.
-    assert steps[0]["stage"] == "split"
-
-    for step in steps:
-        assert step["explanation"].strip()
-        assert step["title"].strip()
-        # No jargon reaches the user.
-        lowered = step["explanation"].lower()
-        for word in ["pipeline", "transformer", "imputer", "encoder", "sklearn",
-                     "dataframe", "null", "one-hot"]:
-            assert word not in lowered, f"jargon {word!r} leaked into: {step['explanation']}"
-
-    # Every fitted step is badged, and each carries a strip of real values.
-    for step in steps[1:]:
-        assert step["fitted"] is True
-        strip = step["strip"]
-        assert strip is not None
-        assert len(strip["before"]) == len(strip["after"]) == len(strip["changed"]) == 3
-        assert any(strip["changed"]), "a step that changed nothing should not be a card"
+CAMPUS = Path(__file__).parent / "fixtures" / "campus_records.csv"
 
 
-def test_the_messy_sample_is_cleaned_and_identifiers_are_set_aside() -> None:
-    body = client.post("/api/example", data={"goal": "which students will fail"}).json()
-    dropped = {item["column"]: item["reason"] for item in body["dropped"]}
-
-    assert "student_ref" in dropped and "identif" in dropped["student_ref"]
-    assert "campus" in dropped and "never changes" in dropped["campus"]
-    assert "family_income" in dropped and "%" in dropped["family_income"]
-
-
-def test_downloads_work_and_the_script_is_valid_python() -> None:
-    run_id = client.post("/api/example", data={"goal": "fail"}).json()["run_id"]
-
-    data = client.get(f"/api/runs/{run_id}/data.csv")
-    assert data.status_code == 200
-    frame = pd.read_csv(io.StringIO(data.text))
-    assert len(frame) > 0
-    assert not frame.drop(columns=["has_backlog"]).isna().any().any()
-
-    script = client.get(f"/api/runs/{run_id}/script.py")
-    assert script.status_code == 200
-    compile(script.text, "exported", "exec")
-    # It must reproduce the *cleaned* frame, so it carries the reader settings too.
-    assert "sep=';'" in script.text
-    assert script.text.index("train_test_split") < script.text.index("fit_transform")
-
-
-def test_a_missing_run_does_not_500() -> None:
-    response = client.get("/api/runs/does-not-exist/data.csv")
-    assert response.status_code == 404
-    assert "error" in response.json()
-
-
-@pytest.mark.parametrize(
-    ("payload", "name"),
-    [(b"", "empty.csv"), (b"a,b,t\n1,2,x\n", "tiny.csv"), (b"hello world", "notes.txt")],
-)
-def test_bad_uploads_return_400_with_a_sentence_not_a_traceback(payload, name) -> None:
-    response = client.post(
-        "/api/analyse",
-        files={"file": (name, payload, "text/csv")},
-        data={"goal": "predict something"},
+@pytest.fixture(scope="module")
+def campus() -> str:
+    answer = client.post(
+        "/api/datasets", files={"file": (CAMPUS.name, CAMPUS.read_bytes(), "text/csv")}
     )
-    assert response.status_code == 400
-    error = response.json()["error"]
-    assert "Traceback" not in error
-    assert len(error.split()) >= 4
+    assert answer.status_code == 201, answer.text
+    return answer.json()["id"]
 
 
-def test_choosing_a_different_target_re_runs_against_that_column() -> None:
-    body = client.post(
-        "/api/example", data={"goal": "anything", "target": "department"}
+def test_the_messy_file_is_cleaned_and_useless_columns_are_set_aside(campus) -> None:
+    plan = client.post(
+        f"/api/datasets/{campus}/plan", json={"goal": "which students will fail"}
     ).json()
-    assert body["target"]["column"] == "department"
-    assert body["target"]["inferred"] is False
-    assert "department" not in [d["column"] for d in body["dropped"]]
+    assert plan["target"] == "has_backlog"
+    dropped = {c["column"]: c["reason"] for c in plan["columns"] if c["action"] == "drop"}
+    assert "identif" in dropped["student_ref"]
+    assert "same value" in dropped["campus"]
+    assert "%" in dropped["family_income"]
 
 
-def test_a_target_with_one_value_is_refused() -> None:
-    response = client.post("/api/example", data={"goal": "x", "target": "campus"})
+def test_a_target_with_one_value_is_refused(campus) -> None:
+    response = client.post(f"/api/datasets/{campus}/plan", json={"target": "campus"})
     assert response.status_code == 400
     assert "nothing to predict" in response.json()["error"]
 
 
-def test_the_bundled_sample_ships_with_the_app() -> None:
-    assert SAMPLE_PATH.exists(), "the offline demo depends on this file being present"
+def test_a_missing_run_does_not_500() -> None:
+    response = client.get("/api/runs/does-not-exist/artifacts/plan")
+    assert response.status_code == 404
+    assert "error" in response.json()

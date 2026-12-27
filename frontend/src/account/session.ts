@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, whenSignedOut, type Account, type Delivery } from "../api";
 
-export type SessionState = {
+type SessionState = {
   status: "loading" | "in" | "out" | "unreachable";
   user: Account | null;
   delivery: Delivery;

@@ -18,12 +18,14 @@ from sklearn.metrics import f1_score, r2_score
 import mlbenchx_runtime as runtime
 from app import config
 from app.db import CachedResult, Dataset, Run, SessionLocal, TrainedModel
-from app.main import SAMPLE_PATH, app
+from app.main import app
 from app.services import models
 from app.services.originals import match_rows
 from app.services.planning import read_dataset_frame
 from app.services.results import read_fold, split_target
 from app.storage import get_storage
+
+SAMPLE = Path(__file__).parent / "fixtures" / "campus_records.csv"
 
 
 def mixed_table(seed: int = 3, rows: int = 260) -> pd.DataFrame:
@@ -72,7 +74,7 @@ def houses(client: TestClient) -> dict:
 
 @pytest.fixture(scope="module")
 def students(client: TestClient) -> dict:
-    return train(client, "campus.csv", SAMPLE_PATH.read_bytes(), None, "which students will fail")
+    return train(client, "campus.csv", SAMPLE.read_bytes(), None, "which students will fail")
 
 
 def held_out(ids: dict) -> tuple[pd.DataFrame, pd.Series, Run]:

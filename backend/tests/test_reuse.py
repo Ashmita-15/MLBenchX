@@ -18,7 +18,7 @@ from app.main import app
 from app.services.fingerprint import FINGERPRINT_VERSION, content_hash
 from app.services.ingest import read_upload
 
-SAMPLE = Path(__file__).resolve().parent.parent / "app" / "sample" / "campus_records.csv"
+SAMPLE = Path(__file__).resolve().parent / "fixtures" / "campus_records.csv"
 TARGET = "has_backlog"
 GOAL = "predict whether a student has a backlog"
 

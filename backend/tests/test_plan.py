@@ -28,7 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.plan import ACTIONS_FOR_KIND, GlobalOptions, PreprocessingPlan, prepare, propose
+from app.plan import ACTIONS_FOR_KIND, PreprocessingPlan, prepare, propose
 from app.runner import execute
 from app.services.ingest import read_upload
 from app.services.screening import identifier_screen, target_leakage_screen

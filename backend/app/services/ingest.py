@@ -1,6 +1,6 @@
 """Read a user's spreadsheet and make it safe to work with.
 
-Everything here happens before :mod:`app.services.glassbox` sees the data. The job is to
+Everything here happens before :mod:`app.plan` sees the data. The job is to
 turn whatever the user uploaded — wrong encoding, semicolons, ``N/A`` typed into cells,
 numbers stored as text — into a plain ``DataFrame``, and to keep a note of every repair
 so the user can be told about it.
@@ -11,7 +11,7 @@ Two rules shape this module:
   :attr:`IngestResult.cleaning` is a sentence the user reads.
 * **Nothing here learns from the data.** These are format-level repairs applied to the
   whole file. Anything that learns a value (a median, a category list) belongs in
-  ``glassbox`` and happens after the train/test split.
+  the runner and happens after the train/test split.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ import io
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -32,7 +31,6 @@ from app.config import (
     HEALTH_WEIGHTS,
     MAX_MISSING_RATE,
     MIN_ROWS,
-    MISSING_MARKERS,
     MISSING_MENTION_RATE,
     MISSING_TOKENS,
     MISSING_WORDS,
@@ -46,7 +44,6 @@ __all__ = [
     "IngestResult",
     "PlaceholderDecision",
     "read_upload",
-    "loader_source",
 ]
 
 _SPREADSHEET_SUFFIXES = (".xlsx", ".xls", ".xlsm")
@@ -1143,94 +1140,3 @@ def source_kind(encoding: str, delimiter: str) -> str:
     return "csv"
 
 
-def loader_source(result: IngestResult) -> tuple[str, str]:
-    """Python source that re-reads the user's file exactly as this module did.
-
-    The exported script has to reproduce the *cleaned* frame, not the raw one — a
-    semicolon-delimited export full of ``N/A`` strings would otherwise parse into a
-    single column and fail on the first line. Returns ``(block, call)``: a chunk of
-    source to paste into the script, and the expression that calls it.
-    """
-    kind = source_kind(result.encoding, result.delimiter)
-    markers = sorted(MISSING_MARKERS)
-    words = sorted(MISSING_WORDS)
-
-    # One reader per format. Previously anything non-CSV was read with `read_excel`,
-    # which is wrong for parquet and json as surely as `read_csv` was wrong for Excel.
-    if kind == "excel":
-        read_line = "    df = pd.read_excel(CSV_PATH)"
-    elif kind == "parquet":
-        read_line = "    df = pd.read_parquet(CSV_PATH)"
-    elif kind == "json":
-        read_line = "    df = pd.read_json(CSV_PATH)"
-    else:
-        read_line = (
-            f"    df = pd.read_csv(CSV_PATH, sep={result.delimiter!r}, "
-            f"encoding={result.encoding!r})"
-        )
-
-    block = f'''
-
-# --- Reading the file exactly as the app did -----------------------------------------
-# These are format repairs, not anything learned from the data: they apply to every row
-# and happen before the split.
-MISSING_MARKERS = {markers!r}
-MISSING_WORDS = {words!r}
-PLACEHOLDER_WORD_MAX_SHARE = {PLACEHOLDER_WORD_MAX_SHARE!r}
-TEXT_NUMBER_COLUMNS = {result.numeric_columns!r}
-TEXT_DATE_COLUMNS = {result.datetime_columns!r}
-NUMERIC_NOISE = r"[,\\s ₹$€£%]"
-
-
-def load_frame() -> pd.DataFrame:
-    """Read the spreadsheet and repair it the way the app did."""
-{read_line}
-    df.columns = [str(c).strip() for c in df.columns]
-    df = df.dropna(axis=0, how="all").reset_index(drop=True)
-
-    # Text that means "no value" becomes a real blank. Two kinds: MISSING_MARKERS are
-    # notations for absence and always mean a gap; MISSING_WORDS are ordinary values that
-    # mean a gap only when they are a small share of what is written in the column --
-    # "none" is the negative half of a yes/no column far more often than it is missing.
-    for column in df.columns:
-        if df[column].dtype != object:
-            continue
-        present = df[column].notna()
-        written = int(present.sum())
-        if not written:
-            continue
-        normalised = df[column].astype("string").str.strip().str.lower()
-        tokens = list(MISSING_MARKERS)
-        for word in MISSING_WORDS:
-            share = int((normalised[present] == word).sum()) / written
-            if share <= PLACEHOLDER_WORD_MAX_SHARE:
-                tokens.append(word)
-        df.loc[normalised.isin(tokens) & present, column] = np.nan
-
-    # Columns stored as text that are really numbers.
-    for column in TEXT_NUMBER_COLUMNS:
-        if column in df.columns:
-            cleaned = (
-                df[column].astype("string").str.strip().str.replace(NUMERIC_NOISE, "", regex=True)
-            )
-            df[column] = pd.to_numeric(cleaned, errors="coerce")
-
-    # Infinity is an overflow, not a measurement, so it is read as a blank and the
-    # imputer fills it from the training rows like any other gap.
-    for column in df.columns:
-        if pd.api.types.is_numeric_dtype(df[column]) and not pd.api.types.is_bool_dtype(
-            df[column]
-        ):
-            df.loc[np.isinf(df[column].to_numpy(dtype="float64", na_value=np.nan)), column] = (
-                np.nan
-            )
-
-    # Columns stored as text that are really dates.
-    for column in TEXT_DATE_COLUMNS:
-        if column in df.columns:
-            df[column] = pd.to_datetime(df[column], errors="coerce", format="mixed")
-
-    return df
-
-'''
-    return block, "load_frame()"

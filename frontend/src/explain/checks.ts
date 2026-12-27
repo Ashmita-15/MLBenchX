@@ -23,7 +23,7 @@
 
 import type { Run } from "../api";
 
-export type CheckCard = {
+type CheckCard = {
   key: string;
   title: string;
   /** The headline reading. */
@@ -109,15 +109,4 @@ export function describeChecks(run: Run): CheckCard[] {
   }
 
   return cards;
-}
-
-/** One line saying which execution these checks belong to. */
-export function provenance(run: Run): string {
-  const when = new Date(run.created_at).toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return `From the plan run on ${when} — version ${run.plan_version}, ${run.n_features} features, target ${run.target}.`;
 }

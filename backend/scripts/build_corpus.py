@@ -75,7 +75,6 @@ from app.config import SEED
 from app.db import ExperimentRecord, session_scope
 from app.runner import execute
 from app.services import metafeatures as mf
-from app.services.families import FAMILIES
 from app.services.ingest import read_upload
 from app.services.planning import propose_for_dataset
 

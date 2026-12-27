@@ -9,7 +9,7 @@ import type { Experiment } from "../experiment/context";
 import type { Section } from "../lib/router";
 import type { StatusKind } from "../components/ui";
 
-export type Stage = {
+type Stage = {
   section: Section;
   label: string;
   /** Null for sections that are reference rather than a step. */

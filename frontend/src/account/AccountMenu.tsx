@@ -91,7 +91,7 @@ function DeleteAccount({ open, onClose }: { open: boolean; onClose: () => void }
   );
 }
 
-export function AccountMenu() {
+function AccountMenu() {
   const { user } = useSession();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<"password" | "delete" | null>(null);

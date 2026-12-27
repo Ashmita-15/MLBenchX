@@ -364,7 +364,7 @@ def serve_from_cache(session: Session, run: Run, cached: CachedResult) -> Traini
     jobs.mark_running(session, job)
     session.commit()
 
-    payload = reuse.serve(session, run, cached)
+    reuse.serve(session, run, cached)
     detail = reuse.describe(cached)
     session.commit()
 

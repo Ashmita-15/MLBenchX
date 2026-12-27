@@ -39,7 +39,7 @@ import hashlib
 
 import pandas as pd
 
-__all__ = ["FINGERPRINT_VERSION", "content_hash", "column_signature"]
+__all__ = ["FINGERPRINT_VERSION", "content_hash"]
 
 #: Bump this when anything below changes what a given frame hashes to. Records stamped
 #: with a different version are never compared, so a bump costs a cold cache and never
@@ -64,11 +64,6 @@ def _canonical_dtype(series: pd.Series) -> str:
     if pd.api.types.is_datetime64_any_dtype(series):
         return "datetime"
     return "text"
-
-
-def column_signature(frame: pd.DataFrame) -> list[str]:
-    """``name:dtype`` for every column, in frame order. Useful in a diagnostic."""
-    return [f"{str(name).strip()}:{_canonical_dtype(frame[name])}" for name in frame.columns]
 
 
 def content_hash(frame: pd.DataFrame) -> str:

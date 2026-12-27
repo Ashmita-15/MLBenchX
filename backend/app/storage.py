@@ -21,7 +21,6 @@ call site, where it would eventually be forgotten.
 from __future__ import annotations
 
 import re
-import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import BinaryIO
@@ -142,11 +141,6 @@ class LocalStorage(StorageBackend):
         path.parent.mkdir(parents=True, exist_ok=True)
         return open(path, mode)  # noqa: SIM115 - the caller owns the handle
 
-    def clear(self) -> None:
-        """Delete everything. Used by tests; never called by the app."""
-        shutil.rmtree(self.root, ignore_errors=True)
-        self.root.mkdir(parents=True, exist_ok=True)
-
 
 _backend: StorageBackend | None = None
 
@@ -159,7 +153,3 @@ def get_storage() -> StorageBackend:
     return _backend
 
 
-def set_storage(backend: StorageBackend) -> None:
-    """Replace the backend. For tests, which point it at a temporary directory."""
-    global _backend
-    _backend = backend

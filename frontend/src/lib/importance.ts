@@ -1,6 +1,6 @@
 import type { Explanation } from "../api";
 
-export type Contribution = { key: string; value: number; features: { feature: string; value: number }[] };
+type Contribution = { key: string; value: number; features: { feature: string; value: number }[] };
 
 /**
  * Feature importances added up by the source column each came from.

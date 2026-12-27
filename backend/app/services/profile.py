@@ -1,12 +1,12 @@
 """Describe the uploaded dataset, column by column, for the profile dashboard.
 
 This module only measures. It makes no decision about what to keep, encode or drop —
-that is :mod:`app.services.glassbox`'s job, and the two are deliberately separate:
+that is :mod:`app.plan`'s job, and the two are deliberately separate:
 
 * **Profiling for display** describes the file the user uploaded, so it reads every row.
   Telling someone "12% of ``income`` is blank" about only 80% of their file would be a
   strange kind of honesty.
-* **Profiling for decisions** happens inside ``fit_preprocessing`` on the training fold
+* **Profiling for decisions** happens inside :func:`app.plan.propose` on the training fold
   alone, because a decision informed by held-out rows is leakage however indirect.
 
 Both exist, they answer different questions, and neither is a substitute for the other.

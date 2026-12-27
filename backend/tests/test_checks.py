@@ -18,8 +18,7 @@ from app.services.checks import (
     sanity_baseline,
     split_balance,
 )
-from app.services.glassbox import fit_preprocessing
-from app.services.screening import identifier_screen, target_leakage_screen
+from app.services.screening import target_leakage_screen
 from tests.fixtures import generate as fixtures
 
 
@@ -116,20 +115,6 @@ def test_an_imbalanced_target_does_not_make_useless_columns_look_leaked() -> Non
     assert dropped == {}
 
 
-def test_leaked_columns_never_reach_the_feature_matrix() -> None:
-    """End to end: exclusion has to survive the whole pipeline, not just the screen."""
-    frame = load("leakage")
-    result = fit_preprocessing(
-        frame, target="churned", task_type="binary classification",
-        screeners=[identifier_screen, target_leakage_screen],
-    )
-
-    assert "leaked_score" in result.excluded
-    assert "leaked_flag" in result.excluded
-    assert not [c for c in result.X_train.columns if c.startswith("leaked")]
-    assert {"honest_feature", "noise"} <= set(result.plan.feature_columns)
-
-
 # --------------------------------------------------------------------------------------
 # Train/test drift
 # --------------------------------------------------------------------------------------
@@ -202,133 +187,13 @@ def test_materially_different_shares_are_warned_about() -> None:
     assert any(w["severity"] == "warn" for w in balance["warnings"])
 
 
-def test_a_stratified_split_reports_balanced() -> None:
-    frame = load("clean_binary")
-    result = fit_preprocessing(frame, target="converted", task_type="binary classification")
-    balance = result.checks["balance"]
-    assert balance["balanced"] is True
-    assert balance["train_rows"] + balance["test_rows"] == len(frame.drop_duplicates())
-
-
 def test_a_regression_target_has_no_class_balance() -> None:
     assert split_balance(pd.Series(np.linspace(0, 100, 400)), pd.Series(np.linspace(0, 100, 100))) is None
 
 
 # --------------------------------------------------------------------------------------
-# Stratification fallback
-# --------------------------------------------------------------------------------------
-
-
-def test_a_singleton_class_disables_stratification_loudly() -> None:
-    """Spec §3. Falling back silently leaves the user believing the rare class is in both
-    folds when it cannot be — and the rare class is the entire reason to stratify."""
-    frame = load("tiny")
-    result = fit_preprocessing(frame, target="g", task_type="multiclass classification",
-                               test_size=0.25)
-
-    warning = next(w for w in result.warnings if w["kind"] == "stratification_disabled")
-    assert warning["severity"] == "warn"
-    assert "fewer than 2 rows" in warning["message"]
-    assert warning["suggestion"]
-    assert "c" in warning["classes"]
-
-
-def test_a_healthy_target_produces_no_stratification_warning() -> None:
-    frame = load("clean_binary")
-    result = fit_preprocessing(frame, target="converted", task_type="binary classification")
-    assert not [w for w in result.warnings if w["kind"] == "stratification_disabled"]
-
-
-# --------------------------------------------------------------------------------------
-# Deduplication
-# --------------------------------------------------------------------------------------
-
-
-def test_duplicate_rows_are_removed_before_the_split() -> None:
-    """Spec §4a. Removing them afterwards cannot undo copies landing in both folds."""
-    frame = load("clean_binary")
-    with_repeats = pd.concat([frame, frame.head(40)], ignore_index=True)
-
-    result = fit_preprocessing(
-        with_repeats, target="converted", task_type="binary classification"
-    )
-
-    assert len(result.X_train) + len(result.X_test) == len(frame)
-    warning = next(w for w in result.warnings if w["kind"] == "duplicates_removed")
-    assert warning["count"] == 40
-    assert warning["severity"] == "info"
-
-
-def test_no_duplicate_warning_when_there_are_none() -> None:
-    frame = load("clean_binary")
-    result = fit_preprocessing(frame, target="converted", task_type="binary classification")
-    assert not [w for w in result.warnings if w["kind"] == "duplicates_removed"]
-
-
-# --------------------------------------------------------------------------------------
 # Sanity baseline
 # --------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "fixture,target,task,metric",
-    [
-        ("clean_binary", "converted", "binary classification", "accuracy"),
-        ("multiclass", "species", "multiclass classification", "accuracy"),
-        ("regression", "price", "regression", "r2"),
-    ],
-)
-def test_the_baseline_finds_signal_where_there_is_some(fixture, target, task, metric) -> None:
-    frame = load(fixture)
-    result = fit_preprocessing(frame, target=target, task_type=task)
-
-    baseline = result.checks["baseline"]
-    assert baseline is not None
-    assert baseline["metric"] == metric
-    assert baseline["lift"] > 0, "a fixture built with real structure shows no lift"
-    assert baseline["severity"] == "info"
-    assert "dummy" in baseline["scores"]
-
-
-def test_the_baseline_reports_absence_of_signal() -> None:
-    """Pure noise must be called pure noise, not given a flattering accuracy."""
-    rng = np.random.default_rng(3)
-    frame = pd.DataFrame({
-        "a": rng.normal(size=300), "b": rng.normal(size=300),
-        "y": rng.choice([0, 1], 300),
-    })
-
-    result = fit_preprocessing(frame, target="y", task_type="binary classification")
-    baseline = result.checks["baseline"]
-
-    assert baseline["lift"] <= 0.02
-    assert baseline["severity"] == "warn"
-    assert any(w["kind"] == "weak_baseline" for w in result.warnings)
-
-
-def test_the_baseline_exposes_the_imbalance_trap() -> None:
-    """On a 95/5 target the dummy scores ~0.95. Reporting that without the dummy beside
-    it is how a useless model gets shipped."""
-    frame = load("imbalanced")
-    result = fit_preprocessing(frame, target="fraud", task_type="binary classification")
-
-    baseline = result.checks["baseline"]
-    assert baseline["baseline"] > 0.9, "the dummy should score high on a 95/5 target"
-    assert baseline["lift"] < 0.05
-
-
-def test_the_baseline_uses_only_the_training_fold() -> None:
-    """It is a diagnostic about preparation. Spending the test fold on it would leave
-    nothing honest to report later."""
-    frame = load("clean_binary")
-    result = fit_preprocessing(frame, target="converted", task_type="binary classification")
-
-    baseline = sanity_baseline(
-        result.X_train, result.y_train, "binary classification"
-    )
-    assert baseline is not None
-    assert baseline["folds"] <= len(result.X_train)
-    assert "training rows only" in baseline["note"]
 
 
 def test_no_baseline_on_too_few_rows() -> None:

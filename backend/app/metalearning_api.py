@@ -1,6 +1,6 @@
-"""Stage 4 routes — the recommendation, and the corpus behind it.
+"""The recommendation: which model families won on datasets like this one.
 
-Two reads. Neither trains anything, and neither writes.
+One read. It trains nothing and writes nothing.
 
 The recommendation is computed on request rather than stored on the run. The corpus
 grows — every seeding job and, later, every local run adds to it — so a ranking cached
@@ -21,9 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import ExperimentRecord, Run, get_session
-from app.services import metafeatures as mf
 from app.services import metalearning, rationale
-from app.services.families import FAMILIES
 
 router = APIRouter(tags=["meta-learning"])
 
@@ -122,49 +120,4 @@ def recommend_for_run(run_id: str, session: Session = Depends(get_session)) -> A
             for neighbour in result.neighbours
         ],
         "rationale": rationale.explain(result),
-    }
-
-
-@router.get("/api/experiments", summary="The experiment history")
-def list_experiments(session: Session = Depends(get_session)) -> Any:
-    """What the corpus holds, so a thin recommendation can be understood rather than
-    guessed at.
-
-    Reports the holdout count separately: those records exist and are deliberately not
-    used, and a user comparing "stored" against "considered" needs the difference
-    explained rather than left as a discrepancy.
-    """
-    rows = session.scalars(select(ExperimentRecord)).all()
-
-    by_task: dict[str, int] = {}
-    by_family: dict[str, int] = {}
-    for row in rows:
-        by_task[row.task] = by_task.get(row.task, 0) + 1
-        by_family[row.best_family] = by_family.get(row.best_family, 0) + 1
-
-    current = [r for r in rows if r.metafeature_version == mf.METAFEATURE_VERSION]
-
-    return {
-        "stored": len(rows),
-        "usable": len([r for r in current if not r.holdout]),
-        "holdout": len([r for r in rows if r.holdout]),
-        "stale": len(rows) - len(current),
-        "metafeature_version": mf.METAFEATURE_VERSION,
-        "families": list(FAMILIES),
-        "by_task": by_task,
-        "winners": by_family,
-        "records": [
-            {
-                "dataset": row.dataset_name,
-                "source": row.source,
-                "source_ref": row.source_ref,
-                "task": row.task,
-                "n_rows": row.n_rows,
-                "n_cols": row.n_cols,
-                "best_family": row.best_family,
-                "metric": row.metric,
-                "holdout": row.holdout,
-            }
-            for row in sorted(rows, key=lambda r: r.dataset_name)
-        ],
     }

@@ -30,7 +30,7 @@
 
 import type { StepReport } from "../api";
 
-export type Moment = {
+type Moment = {
   /** Stable across renders; `step` repeats, so the index is part of it. */
   key: string;
   id: string;

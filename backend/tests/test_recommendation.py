@@ -256,22 +256,6 @@ def test_it_says_nothing_was_trained_on_the_user_data():
 # --------------------------------------------------------------------------------------
 
 
-def test_experiments_route_describes_the_corpus(client, seeded_corpus):
-    response = client.get("/api/experiments")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["stored"] >= 12
-    assert body["metafeature_version"] == mf.METAFEATURE_VERSION
-    assert "random_forest" in body["families"]
-
-
-def test_experiments_route_reports_holdout_separately(client, seeded_corpus):
-    """`stored` minus `usable` must be explainable, not a discrepancy a reader has to
-    guess at."""
-    body = client.get("/api/experiments").json()
-    assert set(body) >= {"stored", "usable", "holdout", "stale"}
-
-
 def test_recommendation_for_an_unknown_run_is_404(client):
     assert client.get("/api/runs/does-not-exist/recommendation").status_code == 404
 

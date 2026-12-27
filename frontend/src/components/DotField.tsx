@@ -166,7 +166,7 @@ export function DotHistogram({ counts, from, to, unit }: { counts: number[]; fro
   );
 }
 
-export type FoldStrip = { key: string; label: string; folds: number[]; mean: number; lead?: boolean };
+type FoldStrip = { key: string; label: string; folds: number[]; mean: number; lead?: boolean };
 
 /** Fold scores on one shared scale, a row per model or run. The last step of the landing
  *  page's story, drawn from this experiment. */

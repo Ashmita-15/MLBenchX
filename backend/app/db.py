@@ -11,12 +11,10 @@ record the spec's reviewable plan and the durable, versioned execution of it.
 ``profiles``
     What we measured about a dataset. One per dataset, rewritten if it is re-profiled.
 ``preprocessing_runs``
-    One execution of the pipeline against a dataset, with the options it was given and
-    the key of the fitted pipeline it produced.
+    Runs made before plans existed. Nothing writes these now; they are kept so that
+    old rows still count towards an account's space and go when their dataset goes.
 ``preprocessing_logs``
-    One row per step of a run, in order. A table rather than a JSON blob on the run,
-    because the spec asks for the log as a resource and because "show me every
-    one-hot step across every run" should be a query, not a scan.
+    The steps of those older runs.
 
 Two conventions hold everywhere, both from the spec:
 
@@ -184,7 +182,7 @@ class Profile(TimestampedProjectMixin, Base):
 
 
 class PreprocessingRun(TimestampedProjectMixin, Base):
-    """One execution of the pipeline over one dataset."""
+    """A run made before plans existed. Nothing writes these now."""
 
     __tablename__ = "preprocessing_runs"
 

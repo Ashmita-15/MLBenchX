@@ -94,7 +94,7 @@ export const metricLabel = (key: string): string => METRICS[key] ?? key.replaceA
 /** RMSE and friends improve downwards; everything else here improves upwards. */
 export const lowerIsBetter = (key: string): boolean => ["rmse", "mae", "mse"].includes(key);
 
-export const ACTION_LABELS: Record<PlanAction, string> = {
+const ACTION_LABELS: Record<PlanAction, string> = {
   keep: "Keep unchanged",
   drop: "Drop column",
   impute_median: "Median imputation",

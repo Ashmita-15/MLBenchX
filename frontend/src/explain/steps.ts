@@ -30,7 +30,7 @@
 import type { StepFacts, StepId, StepView } from "../api";
 
 /** One line of evidence: what was measured, the number, and what the number means. */
-export type StepFact = {
+type StepFact = {
   label: string;
   value: string;
   /** The sentence under the number. Omitted where the label carries it. */
@@ -40,7 +40,7 @@ export type StepFact = {
 };
 
 /** What a step's `per_column` numbers count, so the list can say so. */
-export type PerColumnLegend = {
+type PerColumnLegend = {
   heading: string;
   /** Singular noun for one unit, used as "184 blank cells". */
   unit: string;

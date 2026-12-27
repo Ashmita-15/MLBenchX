@@ -25,14 +25,14 @@
  * the reader a click to learn nothing.
  */
 
-export type Definition = {
+type Definition = {
   /** What it is, in one or two sentences. */
   what: string;
   /** Why it matters for preprocessing. Omitted where `what` already carries it. */
   why?: string;
 };
 
-export const VOCABULARY: Record<string, Definition> = {
+const VOCABULARY: Record<string, Definition> = {
   // --- how categories become numbers ------------------------------------------------
   "one-hot": {
     what: "One new column per category, holding 1 when the row has that value and 0 when it does not.",
