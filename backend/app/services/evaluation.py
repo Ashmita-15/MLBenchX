@@ -155,6 +155,7 @@ def cross_validate_family(
     subsample: Callable[[pd.DataFrame, pd.Series], tuple[pd.DataFrame, pd.Series, bool]],
     clock: Callable[[], float] = time.perf_counter,
     folds: int | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Cross-validate one family on the training partition.
 
@@ -163,6 +164,10 @@ def cross_validate_family(
     the outer split follows, for the same reason. Handing this function the already
     capped frame instead would cap the validation rows too, and the folds would then be
     scored on different row counts from each other.
+
+    ``stop`` is asked before each fold. If it says yes the result carries ``cv_stopped``
+    and no score, because a mean over the folds that happened to finish is not comparable
+    with a mean over all of them.
 
     Never raises. A fold that fails is recorded and the mean is taken over those that
     did not; a family where every fold fails comes back as infeasible with the reason.
@@ -195,6 +200,8 @@ def cross_validate_family(
     failures: list[str] = []
     started = clock()
     for train_index, validate_index in splitter.split(X, y):
+        if stop is not None and stop():
+            return {"cv_stopped": True, "cv_mean": None, "cv_std": None, "cv_feasible": False}
         X_in, y_in = X.iloc[train_index], y.iloc[train_index]
         X_out, y_out = X.iloc[validate_index], y.iloc[validate_index]
         try:

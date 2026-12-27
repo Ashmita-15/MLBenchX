@@ -1,19 +1,21 @@
 /** Which model was selected, on what evidence, and how the others compare. */
 
 import { useMemo, useState } from "react";
-import type { Leaderboard, ModelRow, Recommendation } from "../api";
+import type { Leaderboard, ModelRow, Recommendation, SavedModel } from "../api";
 import { RankedBars } from "../components/bars";
 import { DotField, FoldStrips } from "../components/DotField";
 import { CvIntervals, ScoreComparison } from "../components/charts";
 import { MasterDetail } from "../components/MasterDetail";
 import { ModelInspector } from "../components/ModelInspector";
 import { RunNotice } from "../components/RunNotice";
+import { TuningPanel } from "../components/TuningPanel";
 import { useResultsState } from "../components/useResultsState";
 import { Alert, Button, ButtonLink, MetricStrip, Section, SortHeader, Status } from "../components/ui";
 import { useExperiment } from "../experiment/context";
 import { capitalise, duration, int, lowerIsBetter, metricLabel, pct, score, signed } from "../lib/format";
 import { DIAGNOSES, bestOf } from "../lib/models";
-import { sectionHref } from "../lib/router";
+import { modelHref, sectionHref } from "../lib/router";
+import { useRunModels } from "../lib/useRunModels";
 import { namedMetric } from "../lib/wording";
 import { Page } from "../shell/AppShell";
 
@@ -199,8 +201,8 @@ function SimilarDatasets({ recommendation }: { recommendation: Recommendation })
   );
 }
 
-function Results({ board }: { board: Leaderboard }) {
-  const { selectedModel, selectModel, recommendation, datasetId, pinned, plan, run } = useExperiment();
+function Results({ board, models, onModels }: { board: Leaderboard; models: SavedModel[] | null; onModels: () => void }) {
+  const { selectedModel, selectModel, recommendation, datasetId, pinned, plan, run, train, activity } = useExperiment();
   const [detailOpen, setDetailOpen] = useState(false);
   const [compared, setCompared] = useState<string[]>([]);
   const metric = metricLabel(board.primary_metric);
@@ -270,6 +272,8 @@ function Results({ board }: { board: Leaderboard }) {
               </p>
             ) : null}
             </div>
+            <span className="flex flex-wrap gap-2.5">
+            <Button onClick={() => document.getElementById("tuning")?.scrollIntoView({ block: "center" })}>Look for better settings</Button>
             <Button
               onClick={() => {
                 choose(best.family);
@@ -278,6 +282,7 @@ function Results({ board }: { board: Leaderboard }) {
             >
               Inspect {best.label}
             </Button>
+            </span>
           </div>
           <MetricStrip
             items={[
@@ -301,6 +306,16 @@ function Results({ board }: { board: Leaderboard }) {
       ) : (
         <Alert tone="danger" title="No model finished">Every model family failed or was skipped. The leaderboard lists each reason.</Alert>
       )}
+
+      {best && models && !models.some((one) => one.kind === "winner") ? (
+        <Alert
+          tone="info"
+          title="There is no saved model for this run"
+          action={<Button size="sm" disabled={activity !== "idle"} onClick={() => void train({ force: true })}>Train again</Button>}
+        >
+          It was trained before models were saved, or its model was deleted. Training again makes one you can use.
+        </Alert>
+      ) : null}
 
       {caveats.length ? (
         <Alert tone="warn" title="How to read these scores">
@@ -402,6 +417,8 @@ function Results({ board }: { board: Leaderboard }) {
         />
       </section>
 
+      {run && best ? <TuningPanel run={run} board={board} onSaved={onModels} savedIds={models?.map((one) => one.id) ?? null} /> : null}
+
       <p className="text-label text-faint">
         {board.reuse ? "Reused from an identical earlier experiment. Originally fitted" : "Fitted"} by Celery workers, up to {board.concurrency.max_observed_overlap} at once,
         in {duration(board.concurrency.wall_clock_ms)}.{" "}
@@ -457,7 +474,9 @@ function ResultDots({ board, best }: { board: Leaderboard; best: ModelRow }) {
 }
 
 export function Evaluation() {
-  const { board, run, datasetId, pinned } = useExperiment();
+  const { board, run, datasetId, pinned, job } = useExperiment();
+  const { models, reload } = useRunModels(run?.id, job?.completed_at);
+  const winner = models?.find((one) => one.kind === "winner");
   const best = bestOf(board);
   const state = useResultsState({ section: "evaluation", needs: "models", ready: board !== null });
   const value = best ? (board?.selection?.basis === "cv" ? best.cv_mean : best.primary_metric_value) : null;
@@ -469,13 +488,16 @@ export function Evaluation() {
       visual={board && best ? <ResultDots board={board} best={best} /> : undefined}
       actions={
         board && best ? (
-          <ButtonLink variant="primary" href={sectionHref(datasetId, "explainability", pinned ? run?.id : null)}>Explain this model</ButtonLink>
+          <>
+            {winner ? <ButtonLink variant="primary" href={modelHref(winner.id)}>Use this model</ButtonLink> : null}
+            <ButtonLink variant={winner ? "secondary" : "primary"} href={sectionHref(datasetId, "explainability", pinned ? run?.id : null)}>Explain this model</ButtonLink>
+          </>
         ) : undefined
       }
       {...state}
     >
       <RunNotice section="evaluation" />
-      {board ? <Results key={run?.id} board={board} /> : null}
+      {board ? <Results key={run?.id} board={board} models={models} onModels={reload} /> : null}
     </Page>
   );
 }

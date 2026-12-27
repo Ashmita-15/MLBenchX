@@ -220,7 +220,7 @@ def test_a_run_that_stops_says_so_and_closes(client, plan_id, monkeypatch) -> No
     assert events[-1]["evidence"]["type"] == "ValueError"
     # The failure is the last word: replaying adds nothing after it.
     assert read_events(client.get(f"/api/progress/{token}")) == events
-    assert progress.is_done(token)
+    assert progress.is_done(progress.private_stream("default", token))
 
 
 def test_a_token_lets_a_caller_name_the_stream_before_the_run_exists(client, plan_id) -> None:

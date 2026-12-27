@@ -34,9 +34,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
@@ -50,147 +48,26 @@ from sklearn.preprocessing import (
     StandardScaler,
     TargetEncoder,
 )
-from sklearn.utils.validation import check_is_fitted
 
 from app import progress
 from app.config import OUTLIER_IQR_MULTIPLIER, TARGET_ENCODER_CV
 from app.services import metafeatures
 from app.plan import ColumnPlan, PreprocessingPlan, prepare
-from app.services.glassbox import (
+from app.services.glassbox import choose_stratification
+from mlbenchx_runtime import (
+    CategoricalCast,
     DatetimeFeatures,
     FrequencyEncoder,
-    choose_stratification,
+    IQRClipper,
+    MissingFlags,
+    RareCategoryGrouper,
 )
 
 __all__ = ["RunResult", "execute", "verify_log_invariant", "output_hash", "build_schema"]
 
 
-# --------------------------------------------------------------------------------------
-# Transformers the plan needs and sklearn does not provide
-# --------------------------------------------------------------------------------------
-
-
-class RareCategoryGrouper(TransformerMixin, BaseEstimator):
-    """Replace values below a frequency threshold with ``"Other"``.
-
-    Fitted on the training fold, so the set of rare values is decided without reference
-    to the held-out rows — which matters more here than it first appears. A category
-    that is rare in training but common in the test fold would otherwise be encoded as
-    itself in one and as ``Other`` in the other.
-
-    Values never seen during ``fit`` also become ``Other``, which is the honest handling:
-    the model has no basis for treating an unseen category as anything but unfamiliar.
-    """
-
-    def __init__(self, rate: float = 0.01, keep: dict[str, list[str]] | None = None):
-        self.rate = rate
-        self.keep = keep
-
-    def fit(self, X: Any, y: Any = None) -> "RareCategoryGrouper":
-        frame = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        self.keep_ = {}
-        for column in frame.columns:
-            if self.keep and str(column) in self.keep:
-                self.keep_[str(column)] = set(self.keep[str(column)])
-                continue
-            shares = frame[column].value_counts(normalize=True, dropna=True)
-            self.keep_[str(column)] = {str(v) for v, s in shares.items() if s >= self.rate}
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        check_is_fitted(self, "keep_")
-        frame = (X if isinstance(X, pd.DataFrame) else pd.DataFrame(
-            X, columns=list(self.feature_names_in_)
-        )).copy()
-        for column in frame.columns:
-            allowed = self.keep_.get(str(column), set())
-            values = frame[column].astype(object)
-            frame[column] = values.where(
-                values.isna() | values.astype(str).isin(allowed), "Other"
-            )
-        return frame
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        check_is_fitted(self, "keep_")
-        names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray([str(n) for n in names], dtype=object)
-
-
-class IQRClipper(TransformerMixin, BaseEstimator):
-    """Bound each column to Tukey's fences, learned from the training fold.
-
-    Only used when the plan asks for it. The default is to report outliers and change
-    nothing, because an unusually large real value and a mistyped one are
-    indistinguishable from here.
-    """
-
-    def __init__(self, multiplier: float = OUTLIER_IQR_MULTIPLIER):
-        self.multiplier = multiplier
-
-    def fit(self, X: Any, y: Any = None) -> "IQRClipper":
-        frame = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        self.bounds_: dict[str, tuple[float, float]] = {}
-        for column in frame.columns:
-            values = pd.to_numeric(frame[column], errors="coerce").dropna()
-            if values.empty:
-                continue
-            q1, q3 = float(values.quantile(0.25)), float(values.quantile(0.75))
-            iqr = q3 - q1
-            if iqr <= 0:
-                continue
-            self.bounds_[str(column)] = (
-                q1 - self.multiplier * iqr, q3 + self.multiplier * iqr
-            )
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        check_is_fitted(self, "bounds_")
-        frame = (X if isinstance(X, pd.DataFrame) else pd.DataFrame(
-            X, columns=list(self.feature_names_in_)
-        )).copy()
-        for column, (low, high) in self.bounds_.items():
-            if column in frame.columns:
-                frame[column] = pd.to_numeric(frame[column], errors="coerce").clip(low, high)
-        return frame
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        check_is_fitted(self, "bounds_")
-        names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray([str(n) for n in names], dtype=object)
-
-
-class CategoricalCast(TransformerMixin, BaseEstimator):
-    """Present categoricals as plain objects.
-
-    ``SimpleImputer`` refuses a ``bool`` column outright and pandas' nullable dtypes
-    reach sklearn as masked arrays it does not expect. Without this a file with a real
-    True/False column fails the whole run on a dtype error that says nothing about the
-    user's data.
-    """
-
-    def fit(self, X: Any, y: Any = None) -> "CategoricalCast":
-        frame = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        check_is_fitted(self, "feature_names_in_")
-        frame = (X if isinstance(X, pd.DataFrame) else pd.DataFrame(
-            X, columns=list(self.feature_names_in_)
-        )).copy()
-        for column in frame.columns:
-            frame[column] = frame[column].astype(object).where(frame[column].notna(), np.nan)
-        return frame
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        check_is_fitted(self, "feature_names_in_")
-        names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray([str(n) for n in names], dtype=object)
+# The transformers sklearn does not provide are in `mlbenchx_runtime`, because a model
+# somebody downloads has to bring them along.
 
 
 # --------------------------------------------------------------------------------------
@@ -272,7 +149,7 @@ def _numeric_block(entries: list[ColumnPlan], plan: PreprocessingPlan) -> Pipeli
         steps.append(("impute", SimpleImputer(**kwargs)))
 
     if plan.options.outliers == "clip":
-        steps.append(("clip", IQRClipper()))
+        steps.append(("clip", IQRClipper(multiplier=OUTLIER_IQR_MULTIPLIER)))
 
     if plan.options.power_transform_skewed and any(
         abs(e.stats.get("skew", 0.0)) > 1.0 for e in entries
@@ -382,37 +259,6 @@ def build_pipeline(plan: PreprocessingPlan) -> ColumnTransformer:
     return ColumnTransformer(
         transformers=blocks, remainder="drop", verbose_feature_names_out=False
     ).set_output(transform="pandas")
-
-
-class MissingFlags(TransformerMixin, BaseEstimator):
-    """A 0/1 column per input, recording which rows were blank.
-
-    Kept separate from imputation rather than using ``SimpleImputer(add_indicator=True)``
-    so the flag's column name is ours and predictable — ``age_was_missing`` rather than
-    ``missingindicator_age`` — and so the plan can add a flag to a column it is not
-    imputing.
-    """
-
-    def fit(self, X: Any, y: Any = None) -> "MissingFlags":
-        frame = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        check_is_fitted(self, "feature_names_in_")
-        frame = X if isinstance(X, pd.DataFrame) else pd.DataFrame(
-            X, columns=list(self.feature_names_in_)
-        )
-        return pd.DataFrame(
-            {f"{c}_was_missing": frame[c].isna().astype(float) for c in frame.columns},
-            index=frame.index,
-        )
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        check_is_fitted(self, "feature_names_in_")
-        names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray([f"{n}_was_missing" for n in names], dtype=object)
 
 
 # --------------------------------------------------------------------------------------

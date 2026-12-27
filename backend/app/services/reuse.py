@@ -45,6 +45,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services import models as models_kept
 from app.db import CachedResult, Dataset, Run
 from app.services.fingerprint import FINGERPRINT_VERSION
 from app.services.planning import artifact_key
@@ -84,6 +85,11 @@ def lookup(
     ).first()
 
     if row is None or not (row.models or {}).get("models"):
+        return None
+    # The scores alone are no longer enough. Somebody served them would have a winner they
+    # could not use, so without its model this is a miss and the families are fitted again.
+    source = models_kept.find_source(session, row)
+    if source is None or not get_storage().exists(source.storage_key):
         return None
     return row
 
@@ -131,6 +137,10 @@ def serve(session: Session, run: Run, cached: CachedResult) -> dict[str, Any]:
         storage.put(key, json.dumps(body, indent=2, default=str).encode("utf-8"))
         written[name] = key
 
+    source = models_kept.find_source(session, cached)
+    if source is not None:
+        models_kept.copy_to(session, source, run)
+
     # Reassigned rather than mutated — SQLAlchemy tracks a JSON column by identity and
     # an in-place assignment into it is never written back. Same reason as
     # `results.persist_results`, which this deliberately mirrors.
@@ -151,6 +161,7 @@ def remember(
     models: dict[str, Any],
     explain: dict[str, Any],
     training_ms: int,
+    model_origin: str = "",
 ) -> CachedResult | None:
     """Store a finished experiment so the next identical one does not have to happen.
 
@@ -211,6 +222,7 @@ def remember(
     row.models = {k: v for k, v in models.items() if k != "reuse"}
     row.explain = explain
     row.training_ms = int(training_ms)
+    row.model_origin = model_origin
     row.source_run_id = run.id
     row.source_dataset_id = dataset.id
     row.source_filename = dataset.filename

@@ -28,7 +28,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.config import SEED, TRAINING_CONCURRENCY
-from app.db import CachedResult, Dataset, Run, SessionLocal, TrainingJob
+from app.db import CachedResult, Dataset, Run, SessionLocal, TrainingJob, scope_to
 from app.services import jobs, results, reuse, training
 from app.services.families import label as family_label
 
@@ -60,6 +60,8 @@ def _load(session: Session, run_id: str) -> Run:
     run = session.get(Run, run_id)
     if run is None:
         raise jobs.JobError(f"There is no run {run_id!r}.")
+    # A worker is handed an id, not an account. From here on it is the run's owner.
+    scope_to(session, run.project_id)
     return run
 
 
@@ -257,7 +259,9 @@ def finish_job(job_id: str, run_id: str, parts: list[dict[str, Any]]) -> dict[st
                 # `persist_results` says so in the artifact rather than inventing one.
                 pass
 
-        payload = results.persist_results(session, run, report, X_train, X_test, y_test)
+        payload = results.persist_results(
+            session, run, report, X_train, X_test, y_test, y_train
+        )
         explained = results.stored_results(run, "explain") or {}
         if explained.get("status") == "succeeded":
             jobs.record(session, job_id, jobs.event(

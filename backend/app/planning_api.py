@@ -36,10 +36,12 @@ from typing import Any, AsyncIterator
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.db import (
+    CachedResult,
+    TrainedModel,
     Compilation,
     Dataset,
     Plan,
@@ -52,7 +54,7 @@ from app.db import (
 )
 from app import config, progress
 from app.plan import ACTIONS_FOR_KIND
-from app.services import advisor, jobs, plan_health, planning, results, reuse, training_job
+from app.services import advisor, jobs, plan_health, planning, results, reuse, training_job, tuning
 from app.services.ingest import IngestError, IngestResult, read_upload
 from app.storage import StorageError, get_storage
 
@@ -429,7 +431,7 @@ def run_plan(
     _get_dataset(plan_row.dataset_id, session)
 
     token = (request or RunRequest()).stream
-    streams = (token,) if token else ()
+    streams = (progress.private_stream(plan_row.project_id, token),) if token else ()
 
     run = planning.create_run(session, plan_row)
     run_id = run.id
@@ -560,16 +562,18 @@ def stream_run(run_id: str, request: Request, session: Session = Depends(get_ses
 def stream_token(stream_id: str, request: Request) -> Any:
     """The same stream, named by a token the caller chose before the work began.
 
-    Deliberately not checked against anything: the token names work that has not started
-    yet, so there is nothing to look it up in. An unknown token is an empty stream that
-    closes on the timeout.
+    There is nothing to look the token up in, because it names work that has not started.
+    It is combined with the account instead, so it can only ever name that account's work.
+    An unknown token is an empty stream that closes on the timeout.
     """
     if not _STREAM_ID.match(stream_id):
         raise HTTPException(
             status_code=400,
             detail="A stream token is 8 to 64 letters, digits, dashes or underscores.",
         )
-    return _stream_response(stream_id, request)
+    return _stream_response(
+        progress.private_stream(request.state.user_id, stream_id), request
+    )
 
 
 @router.get("/api/datasets/{dataset_id}/runs", summary="Runs for a dataset")
@@ -706,10 +710,43 @@ def list_training_jobs(run_id: str, session: Session = Depends(get_session)) -> 
     _get_run(run_id, session)
     rows = session.scalars(
         select(TrainingJob)
-        .where(TrainingJob.run_id == run_id)
+        .where(TrainingJob.run_id == run_id, TrainingJob.kind == "train")
         .order_by(TrainingJob.created_at.desc())
     ).all()
     return {"run_id": run_id, "jobs": [jobs.job_view(row) for row in rows]}
+
+
+class TuningRequest(BaseModel):
+    family: str = Field(max_length=64)
+    effort: str = Field(default="standard", description="quick, standard or thorough")
+
+
+@router.post("/api/runs/{run_id}/tuning-jobs", status_code=202, summary="Tune one model family")
+def start_tuning(
+    run_id: str, request: TuningRequest, session: Session = Depends(get_session)
+) -> Any:
+    """Search for better settings in a worker. Watch it through the training job's stream."""
+    run = _get_run(run_id, session)
+    try:
+        return jobs.job_view(tuning.dispatch(session, run, request.family, request.effort))
+    except jobs.JobError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/runs/{run_id}/tuning-jobs", summary="Tuning jobs for this run")
+def list_tuning_jobs(run_id: str, session: Session = Depends(get_session)) -> Any:
+    _get_run(run_id, session)
+    rows = session.scalars(
+        select(TrainingJob)
+        .where(TrainingJob.run_id == run_id, TrainingJob.kind == "tune")
+        .order_by(TrainingJob.created_at.desc())
+    ).all()
+    return {
+        "run_id": run_id,
+        "efforts": config.TUNE_SECONDS,
+        "most": config.TUNE_MAX_TRIALS,
+        "jobs": [jobs.job_view(row) for row in rows],
+    }
 
 
 async def _job_events(job_id: str, after: int, disconnected) -> AsyncIterator[str]:
@@ -1036,6 +1073,11 @@ def _storage_keys_of(dataset: Dataset, session: Session) -> list[str]:
             if compilation.output_key:
                 keys.append(compilation.output_key)
 
+    for model in session.scalars(
+        select(TrainedModel).where(TrainedModel.dataset_id == dataset.id)
+    ):
+        keys += [model.storage_key, *([tuning.explain_key(model.id)] if model.kind == "tuned" else [])]
+
     # Stable and de-duplicated, so the response is the same every time and a key shared
     # by two rows is not reported twice.
     return sorted(set(keys))
@@ -1066,6 +1108,17 @@ def delete_dataset(dataset_id: str, session: Session = Depends(get_session)) -> 
 
     try:
         session.delete(dataset)
+        session.flush()
+        # A stored result holds example rows from the table it came from. It goes too,
+        # unless the same table was uploaded again and its model is still in use there.
+        session.execute(
+            delete(CachedResult)
+            .where(
+                CachedResult.source_dataset_id == dataset_id,
+                CachedResult.model_origin.not_in(select(TrainedModel.origin_id)),
+            )
+            .execution_options(synchronize_session=False)
+        )
         session.commit()
     except Exception as exc:
         session.rollback()

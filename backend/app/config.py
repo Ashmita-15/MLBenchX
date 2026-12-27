@@ -743,3 +743,95 @@ LLM_SEND_CATEGORY_LABELS = _bool("LLM_SEND_CATEGORY_LABELS", False)
 #: product deterministic: the same file and the same goal produce the same plan, rather
 #: than a plan that depends on when it was asked for.
 LLM_CACHE_ENABLED = _bool("LLM_CACHE_ENABLED", True)
+
+
+# --------------------------------------------------------------------------------------
+# Accounts and email
+# --------------------------------------------------------------------------------------
+
+
+def _auth_secret() -> str:
+    """The key that signs sessions and codes.
+
+    Set ``MLBENCHX_AUTH_SECRET`` in production. Without it a random one is made on first
+    use and kept beside the database, readable only by this user, so that a developer is
+    not signed out by every restart. It is never a constant in the source: a default
+    everybody can read would let anybody sign in as anybody.
+    """
+    given = os.environ.get("MLBENCHX_AUTH_SECRET", "").strip()
+    if given:
+        if len(given) < 32:
+            raise RuntimeError("MLBENCHX_AUTH_SECRET must be at least 32 characters.")
+        return given
+
+    import secrets
+
+    path = Path(_str("AUTH_SECRET_FILE", str(Path(__file__).resolve().parents[1] / ".auth_secret")))
+    if not path.is_file():
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass  # another process got there first; read what it wrote
+        else:
+            with os.fdopen(descriptor, "w") as handle:
+                handle.write(secrets.token_urlsafe(48))
+    return path.read_text().strip()
+
+
+AUTH_SECRET = _auth_secret()
+
+#: How long a sign-in lasts without a visit, and the longest it can be kept alive.
+SESSION_DAYS = _int("SESSION_DAYS", 7)
+SESSION_MAX_DAYS = _int("SESSION_MAX_DAYS", 30)
+
+#: Where people open the app. With https the session cookie is sent over https only.
+PUBLIC_URL = _str("PUBLIC_URL", "http://localhost:5173").rstrip("/")
+
+#: How long an emailed code works, and how many wrong tries it allows.
+CODE_MINUTES = _int("CODE_MINUTES", 10)
+CODE_MAX_TRIES = _int("CODE_MAX_TRIES", 5)
+
+#: The mail server. With no host, codes are printed in the API log instead. That is for
+#: development: anybody can then claim any address, because no email is ever sent.
+SMTP_HOST = _str("SMTP_HOST", "")
+SMTP_PORT = _int("SMTP_PORT", 587)
+SMTP_USERNAME = _str("SMTP_USERNAME", "")
+SMTP_PASSWORD = _str("SMTP_PASSWORD", "")
+SMTP_FROM = _str("SMTP_FROM", SMTP_USERNAME)
+#: ``starttls`` (port 587), ``ssl`` (port 465) or ``none`` (a relay on this machine).
+SMTP_SECURITY = _str("SMTP_SECURITY", "starttls").lower()
+
+#: Domains that hand out inboxes to nobody in particular. Add your own, comma-separated.
+BLOCKED_EMAIL_DOMAINS: frozenset[str] = frozenset(
+    one.strip().lower()
+    for one in _str(
+        "BLOCKED_EMAIL_DOMAINS",
+        "mailinator.com,guerrillamail.com,10minutemail.com,tempmail.com,temp-mail.org,"
+        "yopmail.com,trashmail.com,sharklasers.com,dispostable.com,getnada.com,"
+        "throwawaymail.com,maildrop.cc",
+    ).split(",")
+    if one.strip()
+)
+
+#: Whether code from the editor may run where no OS sandbox is available. Off, because
+#: without one that code can read every account's files.
+ALLOW_UNSANDBOXED_CODE = _bool("ALLOW_UNSANDBOXED_CODE", False)
+
+
+# --------------------------------------------------------------------------------------
+# Models people keep, and tuning
+# --------------------------------------------------------------------------------------
+
+#: Most rows one prediction file may hold.
+PREDICT_MAX_ROWS = _int("PREDICT_MAX_ROWS", 100_000)
+
+#: Seconds each tuning choice may search for.
+TUNE_SECONDS: dict[str, int] = {
+    "quick": _int("TUNE_QUICK_SECONDS", 60),
+    "standard": _int("TUNE_STANDARD_SECONDS", 240),
+    "thorough": _int("TUNE_THOROUGH_SECONDS", 600),
+}
+
+#: Most settings one search tries, however fast they are. More tries on the same folds
+#: means more luck in the winner.
+TUNE_MAX_TRIALS = _int("TUNE_MAX_TRIALS", 40)

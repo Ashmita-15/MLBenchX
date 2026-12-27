@@ -53,10 +53,12 @@ import pandas as pd
 import psutil
 
 from app.config import (
+    DATABASE_URL,
     EXECUTION_CPU_SECONDS,
     EXECUTION_MAX_OUTPUT_BYTES,
     EXECUTION_MEMORY_BYTES,
     EXECUTION_TIMEOUT_SECONDS,
+    STORAGE_ROOT,
 )
 
 __all__ = [
@@ -70,11 +72,12 @@ _SANDBOX_BINARY = "/usr/bin/sandbox-exec"
 
 #: Deny everything, then allow the minimum a pandas/sklearn script needs.
 #:
-#: ``file-read*`` is broad on purpose: the interpreter, its standard library and every
-#: installed package have to be readable, and enumerating those paths would break on the
-#: next environment rebuild. Reading is also the weaker half of the risk — the script
-#: has no network to send anything to, and nothing it can write outside its own
-#: directory. ``mach-lookup`` and ``sysctl-read`` are required by CPython itself;
+#: ``file-read*`` is broad because the interpreter, its standard library and every
+#: installed package have to be readable. What it must not reach is other people's data:
+#: the script's output is shown to whoever ran it, so a script that could open the
+#: database or the upload folder would hand one account another's files. ``{private}``
+#: closes those, and the user's home with them, and ``{reopened}`` lets the packages
+#: that live under it back in. The last matching rule wins. ``mach-lookup`` and ``sysctl-read`` are required by CPython itself;
 #: without them the interpreter will not start.
 _PROFILE = """(version 1)
 (deny default)
@@ -83,11 +86,35 @@ _PROFILE = """(version 1)
 (allow sysctl-read)
 (allow mach-lookup)
 (allow file-read*)
+{private}
+{reopened}
 (allow file-ioctl)
 (allow file-write* (subpath "{workdir}"))
 (allow file-write-data (literal "/dev/null"))
 (deny network*)
 """
+
+
+def _profile(workdir: Path) -> str:
+    """The sandbox rules for one run."""
+
+    def rule(verb: str, path: Path | str) -> str:
+        quoted = str(path).replace("\\", "\\\\").replace('"', '\\"')
+        return f'({verb} file-read-data (subpath "{quoted}"))'
+
+    closed = [Path.home(), Path(__file__).resolve().parents[2], Path(STORAGE_ROOT).resolve()]
+    if DATABASE_URL.startswith("sqlite:///"):
+        database = Path(DATABASE_URL.removeprefix("sqlite:///")).resolve()
+        closed += [database, *(Path(f"{database}{end}") for end in ("-wal", "-shm"))]
+    # Where the interpreter and the packages are, and the script's own folder. Only
+    # folders that hold installed code: a site-packages entry never contains data.
+    opened = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve(), workdir.resolve()}
+    opened |= {Path(one).resolve() for one in _library_path().split(os.pathsep) if one}
+    return _PROFILE.format(
+        workdir=str(workdir.resolve()),
+        private="\n".join(rule("deny", one) for one in closed),
+        reopened="\n".join(rule("allow", one) for one in sorted(opened)),
+    )
 
 
 class ExecutionError(Exception):
@@ -127,9 +154,9 @@ def sandbox_status() -> dict[str, Any]:
             "level": "os_sandbox",
             "label": "OS sandbox",
             "detail": (
-                "Your code runs in a kernel-enforced sandbox with no network access and "
-                "no ability to write outside its own scratch directory, under memory "
-                "and CPU limits."
+                "Your code runs in a kernel-enforced sandbox with no network access, no "
+                "access to stored files, and no ability to write outside its own scratch "
+                "directory, under memory and CPU limits."
             ),
             "network_blocked": True,
             "filesystem_isolated": True,
@@ -238,7 +265,7 @@ def _command(script: Path, workdir: Path) -> tuple[list[str], str]:
         profile = workdir / "sandbox.sb"
         # The profile must name the *resolved* path: /tmp is a symlink on macOS and the
         # sandbox matches on the real one, so an unresolved path silently allows nothing.
-        profile.write_text(_PROFILE.format(workdir=str(workdir.resolve())))
+        profile.write_text(_profile(workdir))
         return [_SANDBOX_BINARY, "-f", str(profile), python, str(script)], "os_sandbox"
     return [python, str(script)], "limits_only"
 

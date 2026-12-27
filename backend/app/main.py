@@ -22,7 +22,6 @@ truth, and a cache miss re-reads rather than failing.
 
 from __future__ import annotations
 
-import io
 import logging
 import re
 import time
@@ -93,7 +92,12 @@ from app.services.screening import (
     target_leakage_screen,
 )
 from app.storage import StorageError, get_storage
+from app.auth import mail
+from app.auth.api import router as auth_router
+from app.auth.middleware import DEV_ORIGINS, RequireSession
+from app.auth.service import AuthError
 from app.metalearning_api import router as metalearning_router
+from app.models_api import router as models_router
 from app.planning_api import router as planning_router
 from app.workspace import router as workspace_router
 from app.services.target import (
@@ -115,6 +119,11 @@ async def _lifespan(_app: FastAPI):
     convenience for first run, not a second source of truth.
     """
     init_db()
+    if mail.delivery() == "console":
+        logging.getLogger("uvicorn.error").warning(
+            "MLBENCHX_SMTP_HOST is not set. Sign-up codes are printed here instead of being "
+            "emailed, so addresses are not really verified. Set it before anybody else uses this."
+        )
     yield
 
 
@@ -130,14 +139,14 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+# Added before CORS, so that it runs inside it and a refusal still carries CORS headers.
+app.add_middleware(RequireSession)
+
 # The Vite dev server runs on a different port, so the browser needs permission to call
-# this one. Localhost only — this app is never meant to be exposed.
+# this one. In production the app and the API share an origin and need none.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173", "http://127.0.0.1:5173",
-        "http://localhost:4173", "http://127.0.0.1:4173",
-    ],
+    allow_origins=list(DEV_ORIGINS),
     # Every method the routes below actually use. The workspace saves its
     # configuration and the editor's contents with PUT, and a browser asks permission
     # for that with a preflight before it sends one — so a method missing here is not a
@@ -209,9 +218,11 @@ def _safe_filename(name: str, fallback: str) -> str:
     return cleaned[:80] or fallback
 
 
+app.include_router(auth_router)
 app.include_router(workspace_router)
 app.include_router(planning_router)
 app.include_router(metalearning_router)
+app.include_router(models_router)
 
 
 @dataclass
@@ -249,12 +260,15 @@ class UserFacingError(Exception):
 #: problems the user can fix, and ``internal_error`` is a defect in this application.
 _ERROR_CODES: dict[int, str] = {
     400: "bad_request",
+    401: "sign_in_required",
+    403: "forbidden",
     404: "not_found",
     409: "conflict",
     410: "gone",
     413: "payload_too_large",
     415: "unsupported_media_type",
     422: "validation_error",
+    429: "too_many_requests",
     500: "internal_error",
     503: "service_unavailable",
 }
@@ -294,6 +308,22 @@ def _envelope(
 @app.exception_handler(UserFacingError)
 async def _user_facing(_request, exc: UserFacingError) -> JSONResponse:
     return _envelope(400, str(exc))
+
+
+@app.exception_handler(AuthError)
+async def _auth_error(_request, exc: AuthError) -> JSONResponse:
+    # 401 here means "wrong password", which is not "your session ended". The client
+    # tells the two apart by the code.
+    code = "wrong_credentials" if exc.status == 401 else None
+    response = _envelope(exc.status, str(exc), code=code)
+    if exc.retry_after:
+        response.headers["Retry-After"] = str(exc.retry_after)
+    return response
+
+
+@app.exception_handler(mail.MailError)
+async def _mail_error(_request, exc: mail.MailError) -> JSONResponse:
+    return _envelope(503, str(exc))
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -1124,10 +1154,10 @@ async def download_script(run_id: str, session: Session = Depends(get_session)) 
             high_card_encoder=run.high_card_encoder,  # type: ignore[arg-type]
             test_size=run.test_size,
         )
-        _preprocess(dataset, ingested, options, session)
+        payload = _preprocess(dataset, ingested, options, session)
         session.commit()
         # _preprocess caches under a new run id; reuse its artefacts for this download.
-        cached = next(reversed(_RUNS.values()))
+        cached = _RUNS[payload["run_id"]]
 
     # The script must reproduce the *cleaned* frame, so it carries the same reader
     # settings and the same format repairs the upload needed.
@@ -1147,11 +1177,7 @@ async def download_script(run_id: str, session: Session = Depends(get_session)) 
     )
 
 
-@app.get("/api/health", summary="Liveness and counters")
-async def health(session: Session = Depends(get_session)) -> dict[str, Any]:
-    return {
-        "ok": True,
-        "runs_cached": len(_RUNS),
-        "datasets": session.scalar(select(func.count()).select_from(Dataset)) or 0,
-        "runs": session.scalar(select(func.count()).select_from(PreprocessingRun)) or 0,
-    }
+@app.get("/api/health", summary="Liveness")
+def health() -> dict[str, bool]:
+    """Public, so it says the server is up and nothing about what is in it."""
+    return {"ok": True}

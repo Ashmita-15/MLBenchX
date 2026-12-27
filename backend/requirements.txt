@@ -36,6 +36,10 @@ uvicorn==0.52.1
 pydantic==2.13.4
 python-multipart==0.0.32   # multipart upload parsing
 
+# --- accounts -------------------------------------------------------------------------
+# Signs and checks the session token. Passwords use the standard library's scrypt.
+PyJWT==2.15.1
+
 # --- persistence ----------------------------------------------------------------------
 SQLAlchemy==2.0.54
 alembic==1.20.0
@@ -80,3 +84,8 @@ google-genai==3.12.0
 # environment variables alone. The file never overrides a variable already set, so
 # systemd, Docker or a secret manager still wins in production. BSD-3-Clause.
 python-dotenv==1.2.2
+
+# --- sending email --------------------------------------------------------------------
+# Certificate authorities for the connection to the mail server. Python from python.org
+# on macOS ships with none. MPL-2.0.
+certifi==2026.2.25

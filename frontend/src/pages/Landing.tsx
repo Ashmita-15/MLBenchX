@@ -1,6 +1,8 @@
 /** The front page: one recorded run, followed row by row, then the parts worth a closer look. */
 
 import type { ReactNode } from "react";
+import { AccountNav } from "../account/AccountMenu";
+import { useSession } from "../account/session";
 import { bytes } from "../lib/format";
 import { Brand } from "../shell/Brand";
 import { ColumnDemo } from "./landing/ColumnDemo";
@@ -14,14 +16,15 @@ const wrap = "mx-auto max-w-[1280px] px-5 md:px-12";
 
 const LIMITS = [
   ["One table, one target", "Classification or regression. It does not join files or model time series."],
-  ["Six model families, fixed settings", "All are compared on the same folds. It does not search for the best settings of each."],
+  ["Six model families", "All are compared with one fixed set of settings each. Afterwards you can tune the one you choose."],
   ["Scores can be slightly high", "Column steps are fitted once on all training rows, not again inside each fold."],
   ["Importance is not cause", "It shows what the model used, not why something happened."],
 ];
 
 function UploadLink({ className = "" }: { className?: string }) {
+  const { status } = useSession();
   return (
-    <a href={UPLOAD} className={`inline-flex h-13 items-center rounded-[8px] px-6 text-[17px] font-semibold transition-colors ${className}`}>
+    <a href={status === "out" ? "#/sign-up" : UPLOAD} className={`inline-flex h-13 items-center rounded-[8px] px-6 text-[17px] font-semibold transition-colors ${className}`}>
       Upload a dataset
     </a>
   );
@@ -90,11 +93,7 @@ export function Landing() {
         header={
           <header className="flex h-16 items-center justify-between px-5 md:px-12">
             <Brand inverse />
-            <nav aria-label="Main">
-              <a href={UPLOAD} className="text-[15px] font-medium text-white underline decoration-white/40 decoration-2 underline-offset-4 hover:decoration-white">
-                Your datasets
-              </a>
-            </nav>
+            <AccountNav />
           </header>
         }
         panels={PANELS}
@@ -122,6 +121,9 @@ export function Landing() {
 
         <section aria-labelledby="files" className={`${wrap} py-20 md:py-28`}>
           <h2 id="files" className={`${heading} max-w-[20ch]`}>Leave with everything needed to repeat it</h2>
+          <p className="mt-5 max-w-[58ch] text-[18px] leading-7 text-muted">
+            The winning model is yours too. Give it new rows here, or download it with its preprocessing and run it on your own computer.
+          </p>
           <ul className="mt-12 md:columns-2 md:gap-16">
             {RECORDED_RUN.files.map((file) => (
               <li key={file.name} className="flex break-inside-avoid items-baseline justify-between gap-6 border-t border-line py-3.5">

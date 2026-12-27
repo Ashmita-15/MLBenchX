@@ -59,7 +59,7 @@ export function DeleteDataset({
       <p className="text-body text-text">
         This removes <span className="font-mono">{dataset?.filename}</span>
         {dataset?.created_at ? `, uploaded ${dateTime(dataset.created_at)},` : ""} and everything made from it: the
-        profile, the pipeline and its history, every plan and run, and the stored copy of the file.
+        profile, the pipeline and its history, every plan, run and saved model, and the stored copy of the file.
       </p>
       <p className="mt-2 text-table text-muted">It cannot be undone. Other datasets are not affected.</p>
       {error ? (

@@ -9,7 +9,8 @@ import { useResultsState } from "../components/useResultsState";
 import { ButtonLink, Disclosure, KeyValues, Select, Status } from "../components/ui";
 import { useExperiment } from "../experiment/context";
 import { bytes, dateTime, duration, int, pct, plural } from "../lib/format";
-import { navigate, sectionHref } from "../lib/router";
+import { modelHref, navigate, sectionHref } from "../lib/router";
+import { useRunModels } from "../lib/useRunModels";
 import { Page } from "../shell/AppShell";
 
 type Entry = { artifact: string; file: string; type: string; detail: string };
@@ -49,6 +50,7 @@ const CATEGORIES: { title: string; entries: Entry[] }[] = [
 
 export function Artifacts() {
   const { run, runs, plan, events, timeline, loadTimeline, datasetId, pinned, job } = useExperiment();
+  const { models } = useRunModels(run?.id, job?.completed_at);
   const state = useResultsState({ section: "artifacts", needs: "plan", ready: run?.status === "succeeded" });
   // The run's own event stream records how large each file was when it was written.
   useEffect(loadTimeline, [loadTimeline]);
@@ -124,6 +126,26 @@ export function Artifacts() {
                       <th scope="col"><span className="sr-only">Download</span></th>
                     </tr>
                   </thead>
+                  {models?.length ? (
+                    <tbody>
+                      <tr><th scope="colgroup" colSpan={7} className="!border-b !border-line pt-8 font-display text-section">Trained models</th></tr>
+                      {models.map((one) => (
+                        <tr key={one.id}>
+                          <td><a className="font-medium whitespace-nowrap text-accent hover:underline" href={modelHref(one.id)}>{one.kind === "tuned" ? `Tuned ${one.label}` : one.label}</a></td>
+                          <td className="text-muted max-md:hidden">The model with its preprocessing and a script that predicts new rows</td>
+                          <td className="text-muted max-sm:hidden">ZIP</td>
+                          <td className="num">{bytes(one.size_bytes)}</td>
+                          <td className="max-lg:hidden">v{current.plan_version}</td>
+                          <td className="whitespace-nowrap text-muted max-lg:hidden">{dateTime(one.created_at)}</td>
+                          <td className="text-right">
+                            <ButtonLink size="sm" href={api.modelDownloadUrl(one.id)} download aria-label={`Download ${one.label}`}>
+                              <Download size={13} aria-hidden /> <span className="max-sm:sr-only">Download</span>
+                            </ButtonLink>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  ) : null}
                   {groups.map((group) => (
                     <tbody key={group.title}>
                       <tr><th scope="colgroup" colSpan={7} className="!border-b !border-line pt-8 font-display text-section">{group.title}</th></tr>
@@ -154,7 +176,7 @@ export function Artifacts() {
                 {plural(current.artifacts.length, "file")} from the run of plan v{current.plan_version}
                 {plan.data && !pinned && plan.data.version !== current.plan_version ? ` (the current plan is v${plan.data.version})` : ""}.
                 {timeline === "missing" ? " File sizes come from the run's event record, which is no longer stored." : ""}{" "}
-                Fitted models are not stored as files. The bundle adds a README and the run record.
+                The bundle holds the files above with a README and the run record. Models are downloaded on their own.
               </p>
               <Disclosure summary="Reproducibility metadata">
                 <KeyValues

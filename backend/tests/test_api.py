@@ -365,10 +365,9 @@ def test_the_bundled_example_still_works(client) -> None:
     assert body["result"]["features"] > 0
 
 
-def test_health_reports_what_is_stored(client, dataset_id) -> None:
-    body = client.get("/api/health").json()
-    assert body["ok"] is True
-    assert body["datasets"] >= 1
+def test_health_says_only_that_the_server_is_up(client, dataset_id) -> None:
+    """It is public, so it must not count what people have stored."""
+    assert client.get("/api/health").json() == {"ok": True}
 
 
 # --------------------------------------------------------------------------------------

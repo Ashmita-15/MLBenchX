@@ -8,18 +8,22 @@ import { ButtonLink, StatusIcon } from "../components/ui";
 import { useExperiment } from "../experiment/context";
 import { capitalise, int } from "../lib/format";
 import { sectionHref, type Section } from "../lib/router";
+import { AccountNav } from "../account/AccountMenu";
 import { Brand } from "./Brand";
 import { SectionContext, useSection } from "./section";
 import { stages } from "./stages";
 
 const wrap = "mx-auto w-full max-w-[1520px] px-5 md:px-12";
 
-export function FieldHeader({ children }: { children?: ReactNode }) {
+export function FieldHeader({ children, here }: { children?: ReactNode; here?: "datasets" | "models" }) {
   return (
     <div className="on-field bg-field">
-      <header className={`${wrap} flex min-h-16 flex-wrap items-center justify-between gap-x-8 gap-y-1 py-3`}>
+      <header className={`${wrap} flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 sm:gap-x-8`}>
         <Brand inverse />
-        {children}
+        <div className="flex min-w-0 items-center gap-x-8">
+          {children}
+          <AccountNav here={here} />
+        </div>
       </header>
     </div>
   );
@@ -205,19 +209,14 @@ export function Page({
     // On a narrow screen the field can be taller than the screen, so the steps go above it.
     <main className={`flex flex-col bg-field ${fill || dataset.error ? "min-h-screen" : ""}`}>
       <FieldHeader>
-        <div className="flex min-w-0 items-baseline gap-x-6 text-[15px]">
-          <p className="min-w-0 truncate max-sm:hidden">
+          <p className="min-w-0 truncate text-[15px] max-md:hidden">
             <span className="font-mono font-medium text-white" title={dataset.data?.filename}>{dataset.data?.filename}</span>
             {dataset.data ? (
-              <span className="tnum ml-3 text-field-soft max-md:hidden">
+              <span className="tnum ml-3 text-field-soft max-xl:hidden">
                 {int(dataset.data.n_rows)} rows, {dataset.data.n_columns} columns
               </span>
             ) : null}
           </p>
-          <a href="#/datasets" className="shrink-0 font-medium text-white underline decoration-white/40 decoration-2 underline-offset-4 hover:decoration-white">
-            Your datasets
-          </a>
-        </div>
       </FieldHeader>
       <Field
         title={title}

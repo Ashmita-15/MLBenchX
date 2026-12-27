@@ -757,13 +757,14 @@ def execute_run(run_id: str, streams: Sequence[str] = ()) -> str:
     is not a failed run but a lost one, and is raised so the task is recorded as failed
     rather than quietly succeeding at nothing.
     """
-    from app.db import SessionLocal
+    from app.db import SessionLocal, scope_to
 
     session = SessionLocal()
     try:
         run = session.get(Run, run_id)
         if run is None:
             raise PlanningError(f"There is no run {run_id!r} to carry out.")
+        scope_to(session, run.project_id)
         plan_row = session.get(Plan, run.plan_id)
         if plan_row is None:
             raise PlanningError(f"Run {run_id!r} refers to a plan that is gone.")

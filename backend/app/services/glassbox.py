@@ -100,6 +100,8 @@ from sklearn.preprocessing import (
 )
 from sklearn.utils.validation import check_is_fitted
 
+from mlbenchx_runtime import DatetimeFeatures, FrequencyEncoder
+
 from app.services.checks import run_post_split_checks, sanity_baseline
 from app.config import (
     DEFAULT_HIGH_CARD_ENCODER,
@@ -243,77 +245,6 @@ def profile_frame(df: pd.DataFrame) -> dict[str, ColumnProfile]:
 # --------------------------------------------------------------------------------------
 
 
-class FrequencyEncoder(TransformerMixin, BaseEstimator):
-    """Replace each category by how often it occurs in the training rows.
-
-    One output column per input column, so a 400-city column costs one feature instead
-    of 400. Values not seen during ``fit`` map to ``0.0`` — genuinely novel categories
-    are rare by definition, which is what a zero frequency encodes.
-
-    This encoder never reads ``y``, so it cannot leak target information. See the module
-    docstring for why target encoding is not offered as an alternative.
-
-    Mixins are listed before :class:`~sklearn.base.BaseEstimator` because sklearn's tag
-    system resolves ``__sklearn_tags__`` through the MRO; the reverse order silently
-    drops the transformer tags.
-
-    Attributes set by ``fit``:
-        frequencies_: column -> {category: relative frequency in the training fold}.
-        feature_names_in_: input column names, in order.
-        n_features_in_: number of input columns.
-    """
-
-    def _as_frame(self, X: Any, fitting: bool = False) -> pd.DataFrame:
-        """Accept a DataFrame (the normal path) or a bare array, always return a frame."""
-        if isinstance(X, pd.DataFrame):
-            return X
-        array = np.asarray(X, dtype=object)
-        if array.ndim == 1:
-            array = array.reshape(-1, 1)
-        if fitting:
-            columns = [f"x{i}" for i in range(array.shape[1])]
-        else:
-            columns = list(self.feature_names_in_)
-        return pd.DataFrame(array, columns=columns)
-
-    def fit(self, X: Any, y: Any = None) -> "FrequencyEncoder":
-        """Learn each column's relative value frequencies from the rows it is given."""
-        frame = self._as_frame(X, fitting=True)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        self.frequencies_ = {}
-        for column in frame.columns:
-            counts = frame[column].value_counts(normalize=True, dropna=True)
-            # Sort by descending frequency, then by string form, so equal-frequency
-            # categories always come out in the same order (invariant I4).
-            ordered = sorted(counts.items(), key=lambda kv: (-float(kv[1]), str(kv[0])))
-            self.frequencies_[column] = {key: float(value) for key, value in ordered}
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        """Map every value to its learned frequency; unseen categories become ``0.0``."""
-        check_is_fitted(self, "frequencies_")
-        frame = self._as_frame(X)
-        out_names = list(self.get_feature_names_out())
-        columns = {}
-        for source, out_name in zip(self.feature_names_in_, out_names):
-            table = self.frequencies_[source]
-            mapped = frame[source].map(table)
-            columns[out_name] = pd.to_numeric(mapped, errors="coerce").fillna(0.0).astype(float)
-        return pd.DataFrame(columns, index=frame.index)
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        """Return ``"{column}_freq"`` per input column.
-
-        ``ColumnTransformer.set_output(transform="pandas")`` relies on this to label the
-        block's output columns, and :func:`build_feature_map` relies on it to trace each
-        output column back to its source.
-        """
-        check_is_fitted(self, "frequencies_")
-        names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray([f"{name}_freq" for name in names], dtype=object)
-
-
 class CategoricalCast(TransformerMixin, BaseEstimator):
     """Present categorical columns to the encoders as plain objects.
 
@@ -355,87 +286,6 @@ class CategoricalCast(TransformerMixin, BaseEstimator):
     def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
         check_is_fitted(self, "feature_names_in_")
         names = list(self.feature_names_in_) if input_features is None else list(input_features)
-        return np.asarray(names, dtype=object)
-
-
-class DatetimeFeatures(TransformerMixin, BaseEstimator):
-    """Split a timestamp into the parts of it a model can actually use.
-
-    A datetime is a single enormous integer, and its magnitude means nothing: two orders
-    placed a year apart in the same week of December are far apart as numbers and close
-    together in every way that matters. This breaks each column into ``year``, ``month``,
-    ``day``, ``dayofweek`` and ``hour``, then adds a sine/cosine pair for each of the
-    three cyclical parts.
-
-    The sine/cosine pair is the point. Month 12 and month 1 are adjacent in the calendar
-    but eleven apart as numbers, and no model can discover otherwise from the integer
-    alone. Projecting the month onto a circle puts December next to January by
-    construction, which is what ``sin(2π·m/12)`` and ``cos(2π·m/12)`` together encode —
-    both are needed, because either one alone maps two different months to the same
-    value.
-
-    This transformer learns nothing from the data: the output for a row is a function of
-    that row only. It is still fitted on the training fold, and still reported in the
-    log, because it changes the feature matrix and the user is owed that.
-
-    Attributes set by ``fit``:
-        feature_names_in_: input column names, in order.
-        n_features_in_: number of input columns.
-    """
-
-    #: ``(part, period)`` — period ``None`` means the part is not cyclical, so it is
-    #: emitted as a plain number with no sine/cosine pair.
-    PARTS: tuple[tuple[str, int | None], ...] = (
-        ("year", None),
-        ("month", 12),
-        ("day", 31),
-        ("dayofweek", 7),
-        ("hour", 24),
-    )
-
-    def _as_frame(self, X: Any) -> pd.DataFrame:
-        if isinstance(X, pd.DataFrame):
-            return X
-        array = np.asarray(X, dtype=object)
-        if array.ndim == 1:
-            array = array.reshape(-1, 1)
-        return pd.DataFrame(array, columns=list(self.feature_names_in_))
-
-    def fit(self, X: Any, y: Any = None) -> "DatetimeFeatures":
-        frame = X if isinstance(X, pd.DataFrame) else self._as_frame(X)
-        self.feature_names_in_ = np.asarray(list(frame.columns), dtype=object)
-        self.n_features_in_ = frame.shape[1]
-        return self
-
-    def transform(self, X: Any) -> pd.DataFrame:
-        check_is_fitted(self, "feature_names_in_")
-        frame = self._as_frame(X)
-        columns: dict[str, pd.Series] = {}
-
-        for source in self.feature_names_in_:
-            stamps = pd.to_datetime(frame[source], errors="coerce")
-            for part, period in self.PARTS:
-                values = getattr(stamps.dt, part).astype("float64")
-                # A blank timestamp has no parts. Zero is the neutral value here: it is
-                # what the sine/cosine pair of an unknown angle averages to anyway.
-                columns[f"{source}_{part}"] = values.fillna(0.0)
-                if period is None:
-                    continue
-                angle = 2 * math.pi * values.fillna(0.0) / period
-                columns[f"{source}_{part}_sin"] = np.sin(angle)
-                columns[f"{source}_{part}_cos"] = np.cos(angle)
-
-        return pd.DataFrame(columns, index=frame.index)
-
-    def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:
-        check_is_fitted(self, "feature_names_in_")
-        sources = list(self.feature_names_in_) if input_features is None else list(input_features)
-        names: list[str] = []
-        for source in sources:
-            for part, period in self.PARTS:
-                names.append(f"{source}_{part}")
-                if period is not None:
-                    names.extend([f"{source}_{part}_sin", f"{source}_{part}_cos"])
         return np.asarray(names, dtype=object)
 
 

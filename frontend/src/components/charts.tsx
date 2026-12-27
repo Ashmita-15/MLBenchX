@@ -416,3 +416,53 @@ export function FoldChart({ scores, mean, metric }: { scores: number[]; mean: nu
     </figure>
   );
 }
+
+// ---------------------------------------------------------------------------------
+// Tuning
+// ---------------------------------------------------------------------------------
+
+export type TryPoint = { trial: number; score: number };
+
+/** Every set of settings tried, in order, against the ones the model already had. */
+export function TuningTries({ points, current, best, metric }: { points: TryPoint[]; current: number | null; best: number | null; metric: string }) {
+  if (!points.length) return null;
+  const values = points.map((point) => point.score);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const pad = Math.max((high - low) * 0.12, 0.005);
+  const last = Math.max(points[points.length - 1].trial, 8);
+  const winner = points.filter((point) => point.trial === best);
+  const others = points.filter((point) => point.trial !== best);
+  return (
+    <figure role="img" aria-label={`${metric} of ${points.length} tries, from ${score(low, 3)} to ${score(high, 3)}. ${current === null ? "" : `The current settings score ${score(current, 3)}.`}`}>
+      <div className="h-[280px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <ScatterChart margin={{ top: 16, right: 16, bottom: 22, left: 0 }}>
+            <CartesianGrid stroke={GRID} vertical={false} />
+            <XAxis type="number" dataKey="trial" domain={[0.5, last + 0.5]} allowDecimals={false} tick={TICK} stroke={AXIS} tickLine={false}
+              label={{ value: "Try", position: "insideBottom", offset: -14, fontSize: 13, fill: "var(--color-faint)" }} />
+            <YAxis type="number" dataKey="score" domain={[low - pad, high + pad]} tick={TICK} stroke="none" width={56} tickFormatter={(value: number) => value.toFixed(3)} />
+            <Tooltip
+              cursor={false}
+              isAnimationActive={false}
+              content={({ active, payload }: RechartsTip<TryPoint>) =>
+                active && payload?.[0]?.payload ? (
+                  <TooltipBox title={payload[0].payload.trial === 1 ? "Current settings" : `Try ${payload[0].payload.trial}`} rows={[{ label: `${metric}, CV mean`, value: score(payload[0].payload.score) }]} />
+                ) : null
+              }
+            />
+            {current === null ? null : <ReferenceLine y={current} stroke="var(--color-text)" strokeDasharray="4 4" />}
+            <Scatter data={others} fill="var(--color-series-1)" fillOpacity={0.4} isAnimationActive={false} />
+            <Scatter data={winner} fill="var(--color-series-2)" isAnimationActive={false} />
+          </ScatterChart>
+        </ResponsiveContainer>
+      </div>
+      <Legend
+        items={[
+          { label: "A try", color: "color-mix(in srgb, var(--color-series-1) 40%, white)" },
+          { label: "Best", color: "var(--color-series-2)" },
+          { label: "Current settings", color: "var(--color-text)", dashed: true },
+        ]}
+      />
+    </figure>
+  );
+}

@@ -20,7 +20,7 @@ from celery import chord
 from kombu.exceptions import KombuError
 
 from app.celery_app import celery
-from app.services import planning, training
+from app.services import planning, training, tuning
 from app.services.training_job import finish_job, fit_part
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "QueueUnavailable",
     "dispatch_run",
     "dispatch_chord",
+    "dispatch_tuning",
 ]
 
 
@@ -68,6 +69,13 @@ def finish_job_task(self, parts: list[dict[str, Any]], job_id: str, run_id: str)
     return finish_job(job_id, run_id, parts)
 
 
+@celery.task(name="mlbenchx.tune", bind=True, ignore_result=True)
+def tune_task(self, job_id: str, run_id: str) -> str:
+    """Search one family's settings. One task, because each try informs the next line of
+    the narration and the whole search shares one time limit."""
+    return tuning.run_search(job_id, run_id)
+
+
 class QueueUnavailable(RuntimeError):
     """The work could not be handed to the workers.
 
@@ -96,6 +104,14 @@ def dispatch_run(run_id: str, streams: Sequence[str] = ()) -> str:
     except (KombuError, OSError, RuntimeError) as exc:
         raise QueueUnavailable(str(exc) or type(exc).__name__) from exc
     return str(result.id)
+
+
+def dispatch_tuning(job_id: str, run_id: str) -> str:
+    """Put one search on the queue, and return the task's id."""
+    try:
+        return str(tune_task.delay(job_id, run_id).id)
+    except (KombuError, OSError, RuntimeError) as exc:
+        raise QueueUnavailable(str(exc) or type(exc).__name__) from exc
 
 
 def dispatch_chord(job_id: str, run_id: str) -> str:

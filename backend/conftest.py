@@ -40,13 +40,48 @@ os.environ["MLBENCHX_DATABASE_URL"] = os.environ.get(
     "MLBENCHX_TEST_DATABASE_URL"
 ) or f"sqlite:///{_SANDBOX / 'test.db'}"
 os.environ["MLBENCHX_STORAGE_ROOT"] = str(_SANDBOX / "storage")
+# Given rather than generated, so that running the tests never creates the real one.
+os.environ["MLBENCHX_AUTH_SECRET"] = "a-secret-for-tests-only-0123456789abcdef"
 
-from app.db import Base, engine, init_db  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from starlette.testclient import TestClient  # noqa: E402
+
+from app.auth.middleware import COOKIE  # noqa: E402
+from app.auth.service import issue_token  # noqa: E402
+from app.db import AuthSession, Base, SessionLocal, User, engine, init_db  # noqa: E402
+
+#: The account every client is signed in as unless a test says otherwise. Its id is the
+#: default project, so rows a test writes directly are this account's too.
+TEST_USER = "default"
+
+
+def _add_test_user() -> None:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as session:
+        session.add(User(id=TEST_USER, email="tester@example.com", password_hash="-", verified_at=now))
+        session.flush()
+        session.add(AuthSession(id="test-session", user_id=TEST_USER, ends_at=now + timedelta(days=30)))
+        session.commit()
+
+
+_plain_init = TestClient.__init__
+
+
+def _signed_in(self, *args, **kwargs) -> None:
+    """Every client arrives signed in. Clear its cookies to be nobody."""
+    _plain_init(self, *args, **kwargs)
+    ends = datetime.now(timezone.utc) + timedelta(days=30)
+    self.cookies.set(COOKIE, issue_token(TEST_USER, "test-session", ends))
+
+
+TestClient.__init__ = _signed_in  # type: ignore[method-assign]
 
 
 def pytest_sessionstart(session) -> None:
     """Create the schema once, in the sandbox database."""
     init_db()
+    _add_test_user()
 
 
 def pytest_sessionfinish(session, exitstatus) -> None:
@@ -60,9 +95,11 @@ def clean_db():
     """An empty database for a test that counts rows or lists datasets."""
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    _add_test_user()
     yield
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    _add_test_user()
 
 
 @pytest.fixture(scope="session", autouse=True)

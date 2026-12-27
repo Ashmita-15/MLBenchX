@@ -38,7 +38,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.codegen import SourceFormat, explain_step, generate
-from app.config import MAX_HISTORY_ENTRIES, PREVIEW_PAGE_SIZE
+from app.config import ALLOW_UNSANDBOXED_CODE, MAX_HISTORY_ENTRIES, PREVIEW_PAGE_SIZE
 from app.db import Compilation, Dataset, HistoryEntry, Workspace, get_session
 from app.executor import ExecutionError, run_pipeline, sandbox_status
 from app.pipeline import STEP_LABELS, STEP_ORDER, PipelineConfig
@@ -641,6 +641,19 @@ def compile_pipeline(
     workspace = _get_workspace(workspace_id, session)
     config = _config_of(workspace)
     code, source = _code_to_run(workspace, (request or CompileRequest()).source)
+
+    if source == "editor" and not (
+        sandbox_status()["filesystem_isolated"] or ALLOW_UNSANDBOXED_CODE
+    ):
+        # Without a sandbox, edited code could open any account's files on this server.
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Edited code can't run on this server, because it has no sandbox to keep "
+                "it away from other people's files. Run the generated pipeline instead, or "
+                "download the script and run it on your computer."
+            ),
+        )
 
     frame = _frame(workspace.dataset)
     before = workspace.baseline_health or dict(assess(frame, config.target))

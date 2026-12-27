@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from typing import Any
 
 import pandas as pd
@@ -36,12 +37,14 @@ from sqlalchemy.orm import Session
 
 from app.config import SEED
 from app.db import Run
-from app.services import explainability, training
+from app.services import explainability, models, training
 from app.services.families import label as family_label
 from app.services.originals import original_rows
 from app.services.planning import ARTIFACT_NAMES, artifact_key
 from app.services import reuse
 from app.storage import get_storage
+
+log = logging.getLogger("mlbenchx.results")
 
 __all__ = [
     "ResultsError",
@@ -89,6 +92,7 @@ def persist_results(
     X_train: pd.DataFrame,
     X_test: pd.DataFrame,
     y_test: pd.Series,
+    y_train: pd.Series | None = None,
 ) -> dict[str, Any]:
     """Explain the winner, write both artifacts, and point the run at them.
 
@@ -148,12 +152,28 @@ def persist_results(
     run.artifacts = {**(run.artifacts or {}), **written}
     session.add(run)
 
+    # The winner itself, for predicting with. A leaderboard is still worth having if this
+    # fails, so a failure costs the model and says so rather than costing the job.
+    kept = None
+    if y_train is not None and report.best_family in report.fitted:
+        best = next(row for row in payload["models"] if row["family"] == report.best_family)
+        try:
+            with session.begin_nested():
+                kept = models.keep(
+                    session, run, report.best_family, report.fitted[report.best_family],
+                    y_train, best,
+                )
+        except Exception:  # noqa: BLE001
+            log.exception("The winning model of run %s could not be kept.", run.id)
+
     # Stage 8's memory is filled here, in the one function both executors go through,
     # for the same reason the artifacts are written here: a second place that remembered
     # a result would be a second chance to remember a different one. `remember` decides
     # for itself whether this experiment is worth storing — a run whose families all
     # failed is not — and says so by returning None.
-    reuse.remember(session, run, payload, explanation, report.duration_ms)
+    reuse.remember(
+        session, run, payload, explanation, report.duration_ms, kept.origin_id if kept else ""
+    )
 
     return payload
 

@@ -8,6 +8,7 @@ frontend/dist/
 
 # Local database and stored uploads/pipelines
 backend/mlbenchx.db
+backend/mlbenchx-*.db
 # SQLite's write-ahead log and its shared-memory index. They appear now that the
 # connection opens in WAL mode — which it does because a worker process and the web
 # process write to this file at the same time. They are part of the database, not
@@ -39,3 +40,6 @@ project_report
 .env
 .env.*
 !.env.example
+
+# Signs sessions when MLBENCHX_AUTH_SECRET is not set
+backend/.auth_secret

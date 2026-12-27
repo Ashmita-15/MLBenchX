@@ -22,9 +22,15 @@ export const SECTIONS = [
 ] as const;
 export type Section = (typeof SECTIONS)[number];
 
+export const ACCOUNT_PAGES = ["sign-in", "sign-up", "forgot-password"] as const;
+export type AccountPage = (typeof ACCOUNT_PAGES)[number];
+
 export type Route =
   | { screen: "landing" }
   | { screen: "datasets" }
+  | { screen: "account"; page: AccountPage }
+  | { screen: "models" }
+  | { screen: "model"; modelId: string }
   | { screen: "dataset"; datasetId: string; section: Section; runId: string | null; query: URLSearchParams }
   /** The editor on its own, in a second window. Rendered without the shell. */
   | { screen: "code"; datasetId: string };
@@ -41,6 +47,9 @@ export function parseHash(hash: string): Route {
   const query = new URLSearchParams(search);
 
   if (parts.length === 0) return { screen: "landing" };
+  const account = ACCOUNT_PAGES.find((one) => one === parts[0]);
+  if (account) return { screen: "account", page: account };
+  if (parts[0] === "models") return parts[1] ? { screen: "model", modelId: parts[1] } : { screen: "models" };
   if (parts[0] === "code" && parts[1]) return { screen: "code", datasetId: parts[1] };
   if (LEGACY[parts[0]] && parts[1]) {
     return { screen: "dataset", datasetId: parts[1], section: LEGACY[parts[0]], runId: null, query };
@@ -55,6 +64,8 @@ export function parseHash(hash: string): Route {
 
 export const sectionHref = (datasetId: string, section: Section, runId?: string | null): string =>
   `#/datasets/${datasetId}/${section}${runId ? `?run=${runId}` : ""}`;
+
+export const modelHref = (modelId: string): string => `#/models/${modelId}`;
 
 export function navigate(href: string): void {
   window.location.hash = href.replace(/^#/, "");

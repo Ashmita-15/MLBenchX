@@ -20,9 +20,10 @@ record the spec's reviewable plan and the durable, versioned execution of it.
 
 Two conventions hold everywhere, both from the spec:
 
-* Every table carries ``project_id``. Phase 1 has no accounts and everything lands in
-  the default project, but a column that exists from the start is a filter later rather
-  than a migration of live data.
+* Every table of a person's work carries ``project_id``, which is the id of the account
+  that owns the row. It is enforced here rather than in the routes: see "Whose rows a
+  session may see" below. Rows written before accounts existed keep the project
+  ``default``, which no account has.
 * Every table carries ``created_at``, set server-side in UTC.
 
 JSON columns
@@ -57,11 +58,14 @@ from sqlalchemy import (
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
+    ORMExecuteState,
     Session,
     mapped_column,
     relationship,
     sessionmaker,
+    with_loader_criteria,
 )
+from starlette.requests import HTTPConnection
 
 from app.config import DATABASE_URL, DEFAULT_PROJECT_ID
 
@@ -76,7 +80,13 @@ __all__ = [
     "HistoryEntry",
     "ExperimentRecord",
     "CachedResult",
+    "TrainedModel",
+    "User",
+    "AuthSession",
+    "AuthCode",
+    "AuthAttempt",
     "engine",
+    "scope_to",
     "SessionLocal",
     "session_scope",
     "get_session",
@@ -286,9 +296,75 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
-def get_session() -> Iterator[Session]:
-    """FastAPI dependency. One session per request, closed when the response is done."""
-    session = SessionLocal()
+# --- Whose rows a session may see ---------------------------------------------------
+#
+# A route that forgets to check ownership must not be a leak, so no route is asked to.
+# A session scoped to a project adds that project to every query it runs, including
+# lookups by id, lazy loads, updates and deletes, and stamps it on every row it adds.
+# Another account's id therefore behaves exactly like one that does not exist.
+#
+# A request's session is always scoped. A worker starts from an id it was handed on the
+# queue, so its session is unscoped until it has read that row, and then takes on the
+# row's own project with `scope_to`.
+
+
+def scope_to(session: Session, project_id: str) -> Session:
+    """Restrict ``session`` to one account's rows from here on."""
+    session.info["project_id"] = project_id
+    return session
+
+
+def _owned_classes() -> list[type]:
+    return [
+        mapper.class_
+        for mapper in Base.registry.mappers
+        if issubclass(mapper.class_, TimestampedProjectMixin)
+    ]
+
+
+@event.listens_for(SessionLocal, "do_orm_execute")
+def _only_own_rows(state: ORMExecuteState) -> None:
+    project = state.session.info.get("project_id")
+    if project is None or not (state.is_select or state.is_update or state.is_delete):
+        return
+    if state.is_column_load or state.is_relationship_load:
+        # These carry the criteria of the query that loaded their parent.
+        return
+    options = []
+    for cls in _owned_classes():
+        # The experiment history that ships with the app is shared by everybody. It holds
+        # public benchmark tables and nobody's upload.
+        if cls is ExperimentRecord and state.is_select:
+            criteria = cls.project_id.in_([project, DEFAULT_PROJECT_ID])
+        else:
+            criteria = cls.project_id == project
+        options.append(with_loader_criteria(cls, criteria, include_aliases=True))
+    state.statement = state.statement.options(*options)
+
+
+@event.listens_for(SessionLocal, "before_flush")
+def _stamp_owner(session: Session, _context, _instances) -> None:
+    project = session.info.get("project_id")
+    if project is None:
+        return
+    for row in session.new:
+        if isinstance(row, TimestampedProjectMixin):
+            row.project_id = project
+
+
+def get_session(connection: HTTPConnection) -> Iterator[Session]:
+    """FastAPI dependency: one session per request, limited to the signed-in account.
+
+    The account is put on the request by :class:`app.auth.middleware.RequireSession`. If
+    it is not there the request is refused: a private route that was somehow reached
+    without an account has nothing it may show.
+    """
+    user_id = getattr(connection.state, "user_id", None)
+    if not user_id:
+        from starlette.exceptions import HTTPException
+
+        raise HTTPException(status_code=401, detail="Sign in to continue.")
+    session = scope_to(SessionLocal(), user_id)
     try:
         yield session
     finally:
@@ -672,6 +748,10 @@ class CachedResult(TimestampedProjectMixin, Base):
     models: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     explain: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
+    #: ``TrainedModel.origin_id`` of the model this leaderboard is about. A result is
+    #: only served again while a copy of that model still exists.
+    model_origin: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+
     #: What it cost the first time, so a hit can say what it saved.
     training_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
@@ -695,6 +775,7 @@ class CachedResult(TimestampedProjectMixin, Base):
         #: user forces a retrain — updates this row rather than adding a second answer
         #: to the same question.
         UniqueConstraint(
+            "project_id",
             "content_hash",
             "fingerprint_version",
             "target",
@@ -734,6 +815,15 @@ class TrainingJob(TimestampedProjectMixin, Base):
     #: inferred from configuration, because configuration changes and this row is
     #: evidence about a job that already happened.
     backend: Mapped[str] = mapped_column(String(16), nullable=False, default="celery")
+
+    #: ``train`` compares the six families. ``tune`` searches one family's settings.
+    kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="train", server_default="train"
+    )
+    #: What a tuning job was asked for, and what it found. Empty for ``train``, whose
+    #: result is the run's own ``models`` artifact.
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
 
     #: Celery's id for the chord, where there was one. Null on the thread path.
     dispatch_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -866,3 +956,129 @@ class AdvisorCall(TimestampedProjectMixin, Base):
     #: ok | rejected | error | cached
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+# --------------------------------------------------------------------------------------
+# Models people keep
+# --------------------------------------------------------------------------------------
+
+
+class TrainedModel(TimestampedProjectMixin, Base):
+    """One fitted model, stored with the preprocessing it needs.
+
+    The file under ``storage_key`` is self-contained: preprocessing, estimator and the
+    description of the columns it expects. It is the object that was scored, never a
+    refit, so the scores beside it are scores of this exact model.
+    """
+
+    __tablename__ = "trained_models"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("runs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    dataset_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("datasets.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    #: The first copy's id. A stored result served to another run brings a copy of its
+    #: model along, and this is how the copies are known to be the same model.
+    origin_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    family: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: ``winner`` of the comparison, or ``tuned``.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="winner")
+    task: Mapped[str] = mapped_column(String(32), nullable=False)
+    target: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: Checked before the file is opened, because opening it runs code.
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    #: Scores, settings, row counts, library versions. Read whole, shown whole.
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    run: Mapped[Run] = relationship()
+    dataset: Mapped[Dataset] = relationship()
+
+
+# --------------------------------------------------------------------------------------
+# Accounts
+# --------------------------------------------------------------------------------------
+#
+# These four carry no ``project_id``: they are what a project belongs to. Nothing here
+# holds a password, a code or a token, only keyed hashes of them.
+
+
+class User(Base):
+    """An account. The row exists only once its email address has been verified."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+    )
+
+
+class AuthSession(Base):
+    """One signed-in browser. Deleting the row signs it out, whatever its token says."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+    )
+    #: The latest moment this sign-in can be renewed to.
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AuthCode(Base):
+    """One emailed code, and what entering it will do.
+
+    The code only works together with the ticket given to the browser that asked for it.
+    Without that, someone could sign up with your address and a password of theirs, and
+    the code you typed would confirm their password.
+    """
+
+    __tablename__ = "auth_codes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    #: ``verify`` or ``reset``.
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), index=True, nullable=False)
+    ticket_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The password chosen at sign-up. Null when the address already has an account, or
+    #: for a reset of an address that has none: those rows exist so that both cases look
+    #: the same from outside, and no code opens them.
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+    )
+
+
+class AuthAttempt(Base):
+    """One counted try, so that limits hold across every API process."""
+
+    __tablename__ = "auth_attempts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    #: A keyed hash of what is being limited, never the address itself.
+    key: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=func.now(),
+        index=True, nullable=False,
+    )

@@ -364,12 +364,30 @@ export type DatasetDetail = DatasetSummary & {
  */
 export class ApiError extends Error {
   readonly status: number;
+  /** The server's word for what went wrong, where the status alone is not enough. */
+  readonly code: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
+}
+
+/** Called when any request is refused because nobody is signed in. Set by the session. */
+let onSignedOut = () => {};
+export function whenSignedOut(handler: () => void): void {
+  onSignedOut = handler;
+}
+
+/** Turn a refusal into an error to show, and tell the session if that is what it was. */
+function refusal(status: number, body: unknown, fallback: string): ApiError {
+  const said = (body ?? {}) as { error?: unknown; detail?: unknown; code?: unknown };
+  const detail = said.error ?? said.detail ?? fallback;
+  const code = typeof said.code === "string" ? said.code : null;
+  if (status === 401 && code === "sign_in_required") onSignedOut();
+  return new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail), status, code);
 }
 
 
@@ -949,29 +967,141 @@ export type DatasetProfile = {
   correlated_pairs?: CorrelatedPair[];
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+// --------------------------------------------------------------------------------------
+// Accounts and saved models
+// --------------------------------------------------------------------------------------
+
+export type Account = { id: string; email: string };
+/** `console` means the server has no mail set up and prints codes in its own terminal. */
+export type Delivery = "email" | "console";
+export type Me = { user: Account | null; delivery: Delivery };
+/** A code is on its way. The ticket ties it to this browser. */
+export type PendingCode = { ticket: string; email: string; minutes: number; delivery: Delivery };
+
+export type SavedModel = {
+  id: string;
+  run_id: string;
+  dataset_id: string;
+  name: string;
+  dataset: string;
+  family: string;
+  label: string;
+  kind: "winner" | "tuned";
+  task: string;
+  target: string;
+  size_bytes: number;
+  created_at: string;
+  primary_metric: string;
+  score: number | null;
+  cv_mean: number | null;
+  n_columns: number;
+};
+
+/** A column the model needs, as its training rows had it. */
+export type ModelInput = {
+  name: string;
+  original_name: string | null;
+  kind: string;
+  dtype: string;
+  categories: string[] | null;
+  /** Missing when the original rows could not be matched. */
+  typical?: string | number | null;
+  min?: number | null;
+  max?: number | null;
+  whole?: boolean;
+};
+
+export type SavedModelDetail = SavedModel & {
+  columns: ModelInput[];
+  details: {
+    metrics: Record<string, number | number[][] | string[] | null>;
+    cv_mean: number | null;
+    cv_std: number | null;
+    cv_folds: number | null;
+    train_rows: number;
+    test_rows: number;
+    settings: Record<string, unknown>;
+    versions: Record<string, string>;
+    probabilities: boolean;
+    labels: (string | number)[];
+    plan_version: number;
+  };
+};
+
+/** Something the reader should know about the rows. The prediction was still made. */
+export type PredictionNote = { kind: string; column: string | null; rows: number; message: string };
+
+export type RowPrediction = {
+  prediction: string | number | null;
+  probabilities: { label: string; probability: number }[];
+  notes: PredictionNote[];
+};
+
+export type FilePrediction = {
+  rows: number;
+  /** The columns the model added, first in `columns`. */
+  added: string[];
+  columns: string[];
+  preview: (string | number | boolean | null)[][];
+  summary: { counts?: { label: string; rows: number }[]; lowest?: number; middle?: number; highest?: number };
+  notes: PredictionNote[];
+};
+
+export type TuningTry = {
+  trial: number;
+  settings: Record<string, unknown>;
+  /** The settings the family already had. Always the first try. */
+  current: boolean;
+  cv_mean: number | null;
+  cv_std: number | null;
+  complete: boolean;
+  seconds: number;
+};
+
+export type TuningResult = {
+  family: string;
+  label: string;
+  metric: string;
+  verdict: string;
+  improved: boolean;
+  tolerance: number;
+  trials: TuningTry[];
+  current: TuningTry;
+  best: TuningTry;
+  folds: number;
+  stopped: "count" | "time" | "exhausted";
+  seconds: number;
+  model_id: string | null;
+  current_metrics: Record<string, unknown> | null;
+  tuned_metrics: Record<string, unknown> | null;
+  test_rows: number;
+};
+
+export type TuningJob = Omit<TrainingJob, "result"> & {
+  options: { family: string; label: string; effort: string; seconds: number; most: number };
+  /** Empty until the job finishes. */
+  result: Partial<TuningResult>;
+};
+
+export type TuningList = { run_id: string; efforts: Record<string, number>; most: number; jobs: TuningJob[] };
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(path, init);
   } catch {
-    throw new ApiError(
-      "Could not reach the server. Check that the API is running on port 8000.",
-      0,
-    );
+    throw new ApiError("Could not reach the server. Check your connection, then try again.", 0);
   }
+  if (response.ok) return response;
+  throw refusal(
+    response.status,
+    await response.json().catch(() => null),
+    `The server returned ${response.status}. Try again in a moment.`,
+  );
+}
 
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const detail =
-      body?.error ??
-      body?.detail ??
-      `The server returned ${response.status}. Try again, or check the API logs.`;
-    throw new ApiError(
-      typeof detail === "string" ? detail : JSON.stringify(detail),
-      response.status,
-    );
-  }
-
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -981,6 +1111,12 @@ const json = (body: unknown): RequestInit => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
+
+const formWith = (file: File): FormData => {
+  const form = new FormData();
+  form.append("file", file);
+  return form;
+};
 
 const put = (body: unknown): RequestInit => ({ ...json(body), method: "PUT" });
 
@@ -1011,14 +1147,7 @@ export const api = {
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve(body as unknown as DatasetSummary);
         } else {
-          reject(
-            new ApiError(
-              (body?.error as string) ??
-                (body?.detail as string) ??
-                `Upload failed with status ${xhr.status}.`,
-              xhr.status,
-            ),
-          );
+          reject(refusal(xhr.status, body, `Upload failed with status ${xhr.status}.`));
         }
       });
       xhr.addEventListener("error", () =>
@@ -1027,6 +1156,48 @@ export const api = {
       xhr.send(form);
     });
   },
+
+  // --- the account ------------------------------------------------------------------
+
+  me: () => request<Me>("/api/auth/me"),
+  signIn: (email: string, password: string) =>
+    request<{ user: Account }>("/api/auth/sign-in", json({ email, password })),
+  signUp: (email: string, password: string) =>
+    request<PendingCode>("/api/auth/sign-up", json({ email, password })),
+  verifyEmail: (ticket: string, code: string) =>
+    request<{ user: Account }>("/api/auth/verify", json({ ticket, code })),
+  resendCode: (ticket: string, purpose: "verify" | "reset") =>
+    request<PendingCode>("/api/auth/resend", json({ ticket, purpose })),
+  forgotPassword: (email: string) => request<PendingCode>("/api/auth/forgot-password", json({ email })),
+  resetPassword: (ticket: string, code: string, password: string) =>
+    request<{ user: Account }>("/api/auth/reset-password", json({ ticket, code, password })),
+  signOut: () => request<void>("/api/auth/sign-out", { method: "POST" }),
+  changePassword: (current: string, password: string) =>
+    request<{ user: Account }>("/api/auth/password", json({ current, password })),
+  deleteAccount: (password: string) =>
+    request<{ deleted: boolean }>("/api/auth/delete-account", json({ password })),
+
+  // --- saved models -------------------------------------------------------------------
+
+  listModels: (runId?: string) =>
+    request<SavedModel[]>(`/api/models${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`),
+  readModel: (id: string) => request<SavedModelDetail>(`/api/models/${id}`),
+  deleteModel: (id: string) => request<void>(`/api/models/${id}`, { method: "DELETE" }),
+  modelDownloadUrl: (id: string) => `/api/models/${id}/download`,
+  modelSampleUrl: (id: string) => `/api/models/${id}/sample.csv`,
+  modelExplanation: (id: string) => request<Explanation>(`/api/models/${id}/explanation`),
+  predictRow: (id: string, values: Record<string, string>) =>
+    request<RowPrediction>(`/api/models/${id}/predict-row`, json({ values })),
+  predictFile: (id: string, file: File) =>
+    request<FilePrediction>(`/api/models/${id}/predict`, { method: "POST", body: formWith(file) }),
+  /** Every row, as a file. The server keeps nothing, so the table is sent again. */
+  predictFileCsv: async (id: string, file: File) =>
+    (await send(`/api/models/${id}/predict?format=csv`, { method: "POST", body: formWith(file) })).blob(),
+
+  listTuning: (runId: string) => request<TuningList>(`/api/runs/${runId}/tuning-jobs`),
+  startTuning: (runId: string, family: string, effort: string) =>
+    request<TuningJob>(`/api/runs/${runId}/tuning-jobs`, json({ family, effort })),
+  readTuning: (jobId: string) => request<TuningJob>(`/api/training-jobs/${jobId}`),
 
   /** The route returns 50 unless asked, which silently hid older uploads. 200 is its cap. */
   listDatasets: () => request<DatasetSummary[]>("/api/datasets?limit=200"),
@@ -1447,6 +1618,8 @@ export type TrainPhase =
   | "baseline"
   | "assemble"
   | "explain"
+  /** One set of settings tried by a tuning job. */
+  | "tune"
   /** Stage 8: this job served a stored experiment and fitted nothing. A phase of its
    *  own rather than a kind of `assemble`, because it is the one phase that reports
    *  work *not* happening — a reader asking why a job finished in 40 ms should find a

@@ -74,7 +74,9 @@ TRAIN_PHASES: frozenset[str] = frozenset(
     # `reuse` is a phase of its own rather than a kind of `assemble`, because it is the
     # one phase that reports work *not* happening. A reader scanning the narration for
     # why a job finished in 40 ms should find a line that says so.
-    {"job", "queued", "fit", "score", "baseline", "assemble", "explain", "reuse"}
+    {"job", "queued", "fit", "score", "baseline", "assemble", "explain", "reuse",
+     # One candidate tried by a tuning job.
+     "tune"}
 )
 
 #: How many scratch objects one job may leave behind: an estimator and a background
@@ -247,6 +249,9 @@ def job_view(job: TrainingJob) -> dict[str, Any]:
         "completed_at": _iso(job.completed_at),
         "duration_ms": job.duration_ms,
         "error": job.error,
+        "kind": job.kind,
+        "options": job.options or {},
+        "result": job.result or {},
     }
 
 

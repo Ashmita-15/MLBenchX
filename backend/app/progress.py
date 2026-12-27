@@ -52,6 +52,7 @@ the run is over and read.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 import uuid
@@ -166,6 +167,21 @@ def _sweep(session, ProgressEvent) -> None:
     if stale:
         session.execute(delete(ProgressEvent).where(ProgressEvent.stream_id.in_(stale)))
     session.commit()
+
+
+def owned_prefix(project_id: str) -> str:
+    """How every private stream id of one account begins."""
+    return hashlib.sha256(project_id.encode()).hexdigest()[:20] + "-"
+
+
+def private_stream(project_id: str, token: str) -> str:
+    """The stream a browser's own token names, for this account and no other.
+
+    The token is chosen by the browser before the run exists, so there is no row to check
+    it against. Mixing the account in means somebody who learns a token gets an empty
+    stream of their own.
+    """
+    return owned_prefix(project_id) + hashlib.sha256(token.encode()).hexdigest()[:40]
 
 
 def phase_of(stage: str, action: str) -> str:
