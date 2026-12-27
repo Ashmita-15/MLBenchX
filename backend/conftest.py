@@ -36,9 +36,13 @@ import os  # noqa: E402 - must follow the sandbox, precede any app import
 # A separate variable rather than reusing MLBENCHX_DATABASE_URL on purpose: the suite
 # drops and recreates every table between tests, and a developer who had exported the
 # normal variable to point at their working database would lose it.
-os.environ["MLBENCHX_DATABASE_URL"] = os.environ.get(
-    "MLBENCHX_TEST_DATABASE_URL"
-) or f"sqlite:///{_SANDBOX / 'test.db'}"
+_GIVEN = os.environ.get("MLBENCHX_TEST_DATABASE_URL", "")
+if _GIVEN and "test" not in _GIVEN.partition("?")[0].rpartition("/")[2]:
+    raise SystemExit(
+        "The tests empty their database, so MLBENCHX_TEST_DATABASE_URL must name one with "
+        "'test' in its name."
+    )
+os.environ["MLBENCHX_DATABASE_URL"] = _GIVEN or f"sqlite:///{_SANDBOX / 'test.db'}"
 os.environ["MLBENCHX_STORAGE_ROOT"] = str(_SANDBOX / "storage")
 # Given rather than generated, so that running the tests never creates the real one.
 os.environ["MLBENCHX_AUTH_SECRET"] = "a-secret-for-tests-only-0123456789abcdef"
@@ -80,6 +84,8 @@ TestClient.__init__ = _signed_in  # type: ignore[method-assign]
 
 def pytest_sessionstart(session) -> None:
     """Create the schema once, in the sandbox database."""
+    # A PostgreSQL test database outlives the run, so it still holds the last one's rows.
+    Base.metadata.drop_all(engine)
     init_db()
     _add_test_user()
 

@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from threadpoolctl import threadpool_limits
 
 from app import config
-from app.db import Run, SessionLocal, TrainingJob, scope_to
+from app.db import Run, SessionLocal, TrainingJob, scope_to, take_turns
 from app.services import evaluation, explainability, jobs, models, training
 from app.services.families import FAMILIES, label as family_label
 from app.services.originals import original_rows
@@ -229,6 +229,7 @@ def dispatch(session: Session, run: Run, family: str, effort: str) -> TrainingJo
         )
     # One at a time for each account, so that one person cannot hold every worker. A job
     # older than any worker is allowed to live was lost with its worker and doesn't count.
+    take_turns(session, f"tuning:{run.project_id}")
     recent = datetime.now(timezone.utc) - timedelta(seconds=config.CELERY_TASK_TIME_LIMIT + 300)
     busy = session.scalars(select(TrainingJob).where(
         TrainingJob.kind == "tune", TrainingJob.status.in_(["queued", "running"]),

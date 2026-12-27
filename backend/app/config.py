@@ -116,6 +116,8 @@ __all__ = [
     "HEALTH_WEIGHTS",
     "DEFAULT_PROJECT_ID",
     "DATABASE_URL",
+    "DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW",
     "STORAGE_ROOT",
     "MAX_RUNS_IN_MEMORY",
     "PROGRESS_BUFFER",
@@ -500,9 +502,29 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 #: is a migration rather than a redesign. Everything lands in this one.
 DEFAULT_PROJECT_ID = _str("DEFAULT_PROJECT_ID", "default")
 
-#: SQLite lives next to the code. One file, no server, trivially inspectable — the right
-#: database for an app whose data is a handful of rows per upload.
-DATABASE_URL = _str("DATABASE_URL", f"sqlite:///{_BACKEND_ROOT / 'mlbenchx.db'}")
+
+def _database_url(given: str) -> str:
+    """Name the driver this project installs.
+
+    Hosting companies hand out ``postgres://`` and ``postgresql://`` addresses. SQLAlchemy
+    refuses the first and looks for psycopg2, which is not installed, for the second.
+    """
+    for short in ("postgres://", "postgresql://"):
+        if given.startswith(short):
+            return f"postgresql+psycopg://{given.removeprefix(short)}"
+    return given
+
+
+#: PostgreSQL for anything with a worker or a second person. Without a setting, a SQLite
+#: file next to the code, which needs no server and is enough to try the app and to run
+#: the tests.
+DATABASE_URL = _database_url(_str("DATABASE_URL", f"sqlite:///{_BACKEND_ROOT / 'mlbenchx.db'}"))
+
+#: PostgreSQL connections each process keeps open, and how many more it may open when
+#: busy. Every API process and every worker process has its own, and PostgreSQL allows
+#: 100 in all unless told otherwise. Workers rarely use more than two.
+DB_POOL_SIZE = _int("DB_POOL_SIZE", 5)
+DB_MAX_OVERFLOW = _int("DB_MAX_OVERFLOW", 10)
 
 #: Uploaded files and fitted pipelines are written under here by ``LocalStorage``.
 STORAGE_ROOT = Path(_str("STORAGE_ROOT", str(_BACKEND_ROOT / "storage")))

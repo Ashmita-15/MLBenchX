@@ -555,6 +555,9 @@ def stream_run(run_id: str, request: Request, session: Session = Depends(get_ses
     one renderer able to do both.
     """
     _get_run(run_id, session)
+    # The dependency closes this only when the response ends, which for a stream is
+    # minutes away. Until then it would hold a database connection for nothing.
+    session.close()
     return _stream_response(run_id, request)
 
 
@@ -800,6 +803,7 @@ def stream_training_job(
     not lost.
     """
     _get_job(job_id, session)
+    session.close()  # as in `stream_run`
     raw = request.headers.get("last-event-id", "0")
     after = int(raw) if raw.isdigit() else 0
     return StreamingResponse(

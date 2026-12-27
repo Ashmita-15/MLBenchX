@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 from app import progress
 from app.services import advisor
 from app.services.health import assess
-from app.db import Dataset, Plan, Run
+from app.db import Dataset, Plan, Run, take_turns
 from app.plan import GlobalOptions, PreprocessingPlan, propose
 from app.services.glassbox import profile_frame
 from app.runner import RunResult, execute
@@ -253,6 +253,7 @@ def propose_with_advice(
 
 
 def _next_version(session: Session, dataset_id: str) -> int:
+    take_turns(session, f"plans:{dataset_id}")
     rows = session.scalars(
         select(Plan.version).where(Plan.dataset_id == dataset_id)
     ).all()

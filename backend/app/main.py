@@ -41,6 +41,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -60,7 +61,7 @@ from app.db import (
     PreprocessingRun,
     Profile,
     get_session,
-    init_db,
+    prepare_schema,
 )
 from app.schemas import (
     AnalysisResponse,
@@ -113,12 +114,8 @@ SAMPLE_PATH = Path(__file__).parent / "sample" / "campus_records.csv"
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    """Create any missing tables so a fresh checkout runs without a migration step.
-
-    Alembic owns the schema; both are generated from the same models, so this is a
-    convenience for first run, not a second source of truth.
-    """
-    init_db()
+    """Check the tables before the first request. See :func:`app.db.prepare_schema`."""
+    prepare_schema()
     if mail.delivery() == "console":
         logging.getLogger("uvicorn.error").warning(
             "MLBENCHX_SMTP_HOST is not set. Sign-up codes are printed here instead of being "
@@ -326,6 +323,15 @@ async def _mail_error(_request, exc: mail.MailError) -> JSONResponse:
     return _envelope(503, str(exc))
 
 
+@app.exception_handler(DataError)
+async def _unstorable(_request, exc: DataError) -> JSONResponse:
+    # PostgreSQL enforces the lengths the schema states and refuses NUL characters.
+    log.warning("The database refused a value (%s).", type(exc.orig).__name__)
+    return _envelope(
+        422, "Something in that is too long, or contains characters that can't be stored."
+    )
+
+
 @app.exception_handler(StarletteHTTPException)
 async def _http_error(_request, exc: StarletteHTTPException) -> JSONResponse:
     # Registered against Starlette's class, not FastAPI's subclass of it. A request for
@@ -433,7 +439,7 @@ def _ingest_dataset(
 
     dataset = Dataset(
         id=dataset_id,
-        filename=ingested.name,
+        filename=ingested.name.replace("\x00", "")[:255],
         storage_key=key,
         size_bytes=len(raw_bytes),
         n_rows=ingested.rows,

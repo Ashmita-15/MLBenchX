@@ -36,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db import Run, TrainingEvent, TrainingJob
+from app.db import Run, TrainingEvent, TrainingJob, take_turns
 from app.storage import get_storage
 
 __all__ = [
@@ -269,8 +269,8 @@ def record(session: Session, job_id: str, event: dict[str, Any]) -> dict[str, An
     Six workers narrate one job at the same time, so two of them can read the same
     ``max(seq)`` and try to write the same number. The unique constraint on
     ``(job_id, seq)`` is what makes that a collision rather than a silent overwrite, and
-    this retries against it. Taking a lock instead would serialise six workers behind
-    one row for the length of a fit.
+    this retries against it. On PostgreSQL they take turns instead, so commit soon after:
+    the turn lasts until then.
 
     The sequence only has to be monotonic and gapless, not ordered by the instant the
     work happened — each event carries its own ``at`` for that, and under Celery the
@@ -278,6 +278,7 @@ def record(session: Session, job_id: str, event: dict[str, Any]) -> dict[str, An
     reader wants anyway.
     """
     for attempt in range(_SEQ_ATTEMPTS):
+        take_turns(session, f"job:{job_id}")
         highest = session.scalar(
             select(func.max(TrainingEvent.seq)).where(TrainingEvent.job_id == job_id)
         )

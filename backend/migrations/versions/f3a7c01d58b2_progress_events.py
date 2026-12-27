@@ -40,7 +40,7 @@ def upgrade() -> None:
         sa.Column("stream_id", sa.String(length=64), nullable=False),
         sa.Column("seq", sa.Integer(), nullable=False),
         sa.Column(
-            "terminal", sa.Boolean(), nullable=False, server_default=sa.text("0")
+            "terminal", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
         sa.Column("event", sa.JSON(), nullable=False),
         sa.Column("project_id", sa.String(length=64), nullable=False),

@@ -32,6 +32,7 @@ import os
 from pathlib import Path
 
 from celery import Celery
+from celery.signals import worker_process_init
 
 from app.config import BROKER_URL, CELERY_TASK_TIME_LIMIT, RESULT_BACKEND, TRAINING_CONCURRENCY
 
@@ -130,3 +131,16 @@ celery.conf.update(
 # Importing for the side effect of registering the tasks. Without this a worker started
 # against this module has a broker, a backend and nothing to run.
 celery.autodiscover_tasks(["app"], related_name="tasks", force=True)
+
+
+@worker_process_init.connect
+def _own_connections(**_: object) -> None:
+    """Start each worker process with no database connections.
+
+    On Linux a worker process is a copy of its parent, open connections included. Two
+    processes writing to one connection corrupt both conversations, so the copy forgets
+    them, without closing them for the parent.
+    """
+    from app.db import engine
+
+    engine.dispose(close=False)

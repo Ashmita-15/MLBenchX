@@ -31,7 +31,8 @@ target_metadata = Base.metadata
 
 # The URL comes from app.config, not alembic.ini, so that the migrations and the
 # running app can never disagree about which database they mean.
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+# The file reader treats % as special, and a password may contain one.
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

@@ -240,11 +240,14 @@ def emit(stream_ids: Sequence[str], event: dict[str, Any]) -> None:
         return
     terminal = event.get("phase") == "run" and event.get("state") in {"finished", "failed"}
 
+    from app.db import take_turns
+
     ProgressEvent, SessionLocal = _rows()
     session = SessionLocal()
     try:
         for stream_id in wanted:
             for _ in range(_SEQ_ATTEMPTS):
+                take_turns(session, f"stream:{stream_id}")
                 highest = session.scalar(
                     select(func.max(ProgressEvent.seq)).where(
                         ProgressEvent.stream_id == stream_id

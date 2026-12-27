@@ -17,6 +17,7 @@ ML-BenchX is a glass-box AutoML workbench for tabular data. Upload a table, revi
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
+- [PostgreSQL](#postgresql)
 - [Accounts and email](#accounts-and-email)
 - [Using the app](#using-the-app)
 - [Using a trained model](#using-a-trained-model)
@@ -102,16 +103,16 @@ flowchart LR
 ```mermaid
 flowchart LR
     UI[React app] -->|REST and<br/>server-sent events| API[FastAPI]
-    API --> DB[(SQLite or<br/>PostgreSQL)]
+    API --> DB[(PostgreSQL)]
     API --> FS[(File storage)]
-    API -->|training jobs| R[(Redis)]
+    API -->|runs, training<br/>and tuning| R[(Redis)]
     R --> W[Celery workers]
     API -.->|codes| M[Mail server]
     W --> DB
     W --> FS
 ```
 
-Preprocessing runs in the API process. Training and tuning always run in Celery workers, so a long job never holds up a request.
+Running a plan, training and tuning all happen in Celery workers, so a long job never holds up a request. Uploads, plan proposals, the code editor and predictions run in the API process.
 
 ## Getting started
 
@@ -119,7 +120,8 @@ Preprocessing runs in the API process. Training and tuning always run in Celery 
 
 - Python 3.12 or newer
 - Node.js 20.19 or newer in the 20 series, or 22.12 or newer
-- Redis, which is needed for training
+- Redis, which is needed to run a plan, train and tune
+- PostgreSQL 17, which the app is tested on. You can skip it for a quick try: without a setting, the app uses a SQLite file
 - macOS or Linux. On Windows, use WSL. See [Security](#security) for how protection differs by platform.
 
 ### 1. Clone and install
@@ -140,7 +142,7 @@ cd backend
 ../.venv/bin/python -m alembic upgrade head
 ```
 
-The default settings work on your own machine without changes. Run the migration **before** starting the API for the first time. The API creates any missing tables itself, and a first migration run after that will fail because they already exist.
+The default settings work on your own machine without changes, using a SQLite file. For real use, [set up PostgreSQL](#postgresql) before running the migration. Always run the migration **before** starting the API.
 
 Updating an existing copy works the same way: install the requirements again, run the migration, then restart the API and the worker. Back up the database first.
 
@@ -169,6 +171,94 @@ cd frontend && npm run dev
 Open <http://localhost:5173> and create an account. Until you [set up email](#accounts-and-email), the code is printed in the API terminal. The interactive API reference is at <http://localhost:8000/api/docs>.
 
 > The worker does not reload when code changes. Restart it after editing anything under `backend/app`.
+
+## PostgreSQL
+
+SQLite lets one process write at a time. PostgreSQL lets the API, the workers and many people write together, so use it for anything beyond a quick try.
+
+### On your own computer
+
+Install and start PostgreSQL, for example with `brew install postgresql@17` and `brew services start postgresql@17`. Then create a role and a database for the app:
+
+```bash
+createuser mlbenchx
+```
+
+```bash
+createdb --owner=mlbenchx --encoding=UTF8 --template=template0 mlbenchx_app
+```
+
+Add the address to `.env`:
+
+```ini
+MLBENCHX_DATABASE_URL=postgresql+psycopg://mlbenchx@localhost:5432/mlbenchx_app
+```
+
+Create the tables, then start the API and the worker:
+
+```bash
+cd backend && ../.venv/bin/python -m alembic upgrade head
+```
+
+Homebrew's PostgreSQL accepts local connections without a password. That is fine on your own computer and nowhere else.
+
+### On a server
+
+Create the role with a long random password, and the database it owns:
+
+```bash
+sudo -u postgres createuser --pwprompt mlbenchx
+```
+
+```bash
+sudo -u postgres createdb --owner=mlbenchx --encoding=UTF8 --template=template0 mlbenchx_app
+```
+
+Then put the password in the address:
+
+```ini
+MLBENCHX_DATABASE_URL=postgresql+psycopg://mlbenchx:PASSWORD@localhost:5432/mlbenchx_app
+```
+
+- Use letters and digits in the password. Other characters must be [percent-encoded](https://developer.mozilla.org/en-US/docs/Glossary/Percent-encoding).
+- The role must not be a superuser. It only needs to own its own database.
+- Keep port 5432 closed to the internet.
+- `postgres://` and `postgresql://` addresses from a hosting company work as they are.
+- Each API or worker process opens up to 15 connections, and PostgreSQL allows 100 by default. Change `MLBENCHX_DB_POOL_SIZE` and `MLBENCHX_DB_MAX_OVERFLOW` if you run many processes.
+
+### Moving from SQLite
+
+Stop the API and the worker, set `MLBENCHX_DATABASE_URL`, and run the migration as above. Then:
+
+```bash
+cd backend && ../.venv/bin/python -m app.move_to_postgres
+```
+
+It copies `backend/mlbenchx.db`, or a file you name, and compares every value before keeping any of it. If anything is wrong it explains why and changes nothing. The SQLite file is never modified, and a PostgreSQL database that already holds data is refused.
+
+To go back, remove `MLBENCHX_DATABASE_URL` from `.env` and restart. Work done since the move stays in PostgreSQL.
+
+### Backup and restore
+
+The database and the storage folder belong together, so back up both:
+
+```bash
+pg_dump --format=custom --file=mlbenchx.dump mlbenchx_app
+```
+
+```bash
+tar -czf mlbenchx-storage.tar.gz -C backend storage
+```
+
+Restore the database into a new, empty one:
+
+```bash
+createdb --owner=mlbenchx --encoding=UTF8 --template=template0 mlbenchx_restored
+```
+
+```bash
+pg_restore --no-owner --role=mlbenchx --exit-on-error --dbname=mlbenchx_restored mlbenchx.dump
+```
 
 ## Accounts and email
 
@@ -244,7 +334,8 @@ Settings are read from `.env` at the repository root, or from environment variab
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MLBENCHX_DATABASE_URL` | SQLite file in `backend/` | Database. PostgreSQL uses `postgresql+psycopg://…` |
+| `MLBENCHX_DATABASE_URL` | SQLite file in `backend/` | Database address. See [PostgreSQL](#postgresql) |
+| `MLBENCHX_DB_POOL_SIZE` | `5` | PostgreSQL connections each process keeps open |
 | `MLBENCHX_STORAGE_ROOT` | `backend/storage` | Where uploads and results are kept |
 | `MLBENCHX_PUBLIC_URL` | `http://localhost:5173` | Where people open the app. With `https`, the session cookie is sent over HTTPS only |
 | `MLBENCHX_AUTH_SECRET` | made on first start | Signs sessions. Set your own, at least 32 characters, in production |
@@ -316,6 +407,8 @@ backend/
     executor.py          Runs user-edited code in a sandbox
     celery_app.py        Worker configuration
     config.py            Every setting and threshold
+    db.py                Tables, connections and who may see which rows
+    move_to_postgres.py  Copies a SQLite database into PostgreSQL
     services/
       ingest.py          File reading and repair
       screening.py       Identifier and target-leakage checks
@@ -349,10 +442,20 @@ frontend/
 cd backend && ../.venv/bin/python -m pytest
 ```
 
-The suite has more than 960 tests and must keep at least 80% coverage. It uses a temporary database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
+The suite has more than 960 tests and must keep at least 80% coverage. It uses a temporary SQLite database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
 
 ```bash
 cd backend && ../.venv/bin/python -m pytest tests/test_explainability.py --no-cov
+```
+
+To run it on PostgreSQL, name a database that has `test` in its name. **The tests empty it.**
+
+```bash
+createdb --owner=mlbenchx mlbenchx_app_test
+```
+
+```bash
+cd backend && MLBENCHX_TEST_DATABASE_URL=postgresql+psycopg://mlbenchx@localhost:5432/mlbenchx_app_test ../.venv/bin/python -m pytest
 ```
 
 ### Frontend checks
@@ -379,7 +482,7 @@ cd backend && ../.venv/bin/python -m alembic upgrade head
 
 **Accounts.** Passwords are hashed with scrypt. Sessions are signed tokens (JWT) in a cookie that scripts cannot read, and each is checked against the database, so signing out or changing a password ends it at once. Attempts to sign in and to guess codes are limited. Every database query is filtered to the signed-in account.
 
-**The code editor runs Python on the server.** Code runs in a separate process with limits on time, memory, processor use, file size and child processes, and without the parent's environment variables. On macOS, `sandbox-exec` also blocks network access, writes outside a scratch folder, and reads of other people's files. **Linux does not have that extra layer**, so edited code is refused there. Generated code still runs. Setting `MLBENCHX_ALLOW_UNSANDBOXED_CODE=1` removes the refusal and lets any account read every account's files. Use it only where you trust everyone who can sign in.
+**The code editor runs Python on the server.** Code runs in a separate process with limits on time, memory, processor use, file size and child processes, and without the parent's environment variables. On macOS, `sandbox-exec` also blocks network access, including to PostgreSQL, writes outside a scratch folder, and reads of other people's files. **Linux does not have that extra layer**, so edited code is refused there. Generated code still runs. Setting `MLBENCHX_ALLOW_UNSANDBOXED_CODE=1` removes the refusal and lets any account read every account's files. Use it only where you trust everyone who can sign in.
 
 Before putting it on the internet:
 

@@ -519,9 +519,10 @@ def test_edited_code_cannot_read_stored_files(tmp_path) -> None:
     storage.put("datasets/probe.csv", b"private")
     paths = [
         str(storage.path_for("datasets/probe.csv")),
-        config.DATABASE_URL.removeprefix("sqlite:///"),
         str(SAMPLE_PATH),
     ]
+    if config.DATABASE_URL.startswith("sqlite"):  # PostgreSQL's own files: test_postgres
+        paths.append(config.DATABASE_URL.removeprefix("sqlite:///"))
     code = (
         "import json\n"
         f"for path in {json.dumps(paths)}:\n"

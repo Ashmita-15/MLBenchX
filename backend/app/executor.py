@@ -95,6 +95,11 @@ _PROFILE = """(version 1)
 """
 
 
+#: Homebrew on Apple silicon, Homebrew on Intel, and the installer from postgresql.org.
+#: Postgres.app keeps its files in the home folder, which is closed already.
+_POSTGRES_FOLDERS = ("/opt/homebrew/var", "/usr/local/var", "/Library/PostgreSQL")
+
+
 def _profile(workdir: Path) -> str:
     """The sandbox rules for one run."""
 
@@ -106,6 +111,9 @@ def _profile(workdir: Path) -> str:
     if DATABASE_URL.startswith("sqlite:///"):
         database = Path(DATABASE_URL.removeprefix("sqlite:///")).resolve()
         closed += [database, *(Path(f"{database}{end}") for end in ("-wal", "-shm"))]
+    # Where PostgreSQL keeps its files on a Mac. It runs as this same user, so without
+    # this its tables could be read straight off the disk.
+    closed += [Path(one) for one in _POSTGRES_FOLDERS if Path(one).exists()]
     # Where the interpreter and the packages are, and the script's own folder. Only
     # folders that hold installed code: a site-packages entry never contains data.
     opened = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve(), workdir.resolve()}

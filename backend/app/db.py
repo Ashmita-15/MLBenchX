@@ -1,4 +1,4 @@
-"""Database models and session handling — SQLAlchemy 2.x on SQLite.
+"""Database models and session handling — SQLAlchemy 2.x on PostgreSQL or SQLite.
 
 Nine tables, one per thing the app produces. The first four record what the glass-box
 engine did to a dataset; three more (``workspaces``, ``compilations``, ``history``)
@@ -28,7 +28,8 @@ Two conventions hold everywhere, both from the spec:
 
 JSON columns
 ------------
-Profiles and log details are stored as JSON text. They are documents — deeply nested,
+Profiles and log details are stored in ``json`` columns, which keep the text exactly as
+it was written. They are documents — deeply nested,
 read whole, never joined on — and normalising them into columns would mean a migration
 every time an explanation gains a field. What *is* promoted to real columns is anything
 worth querying or sorting by.
@@ -47,6 +48,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -54,6 +56,9 @@ from sqlalchemy import (
     create_engine,
     event,
     func,
+    inspect,
+    make_url,
+    select,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -67,7 +72,7 @@ from sqlalchemy.orm import (
 )
 from starlette.requests import HTTPConnection
 
-from app.config import DATABASE_URL, DEFAULT_PROJECT_ID
+from app.config import DATABASE_URL, DB_MAX_OVERFLOW, DB_POOL_SIZE, DEFAULT_PROJECT_ID
 
 __all__ = [
     "Base",
@@ -91,6 +96,8 @@ __all__ = [
     "session_scope",
     "get_session",
     "init_db",
+    "take_turns",
+    "prepare_schema",
 ]
 
 
@@ -99,7 +106,7 @@ def _utcnow() -> datetime:
 
 
 class Base(DeclarativeBase):
-    """Declarative base. ``dict`` maps to SQLite JSON via SQLAlchemy's JSON type."""
+    """Declarative base. ``dict`` maps to the database's JSON type."""
 
     type_annotation_map = {dict[str, Any]: JSON, list[dict[str, Any]]: JSON}
 
@@ -185,7 +192,7 @@ class PreprocessingRun(TimestampedProjectMixin, Base):
     dataset_id: Mapped[str] = mapped_column(
         String(32), ForeignKey("datasets.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
     task: Mapped[str] = mapped_column(String(32), nullable=False)
     scaler: Mapped[str] = mapped_column(String(32), nullable=False)
     high_card_encoder: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -238,14 +245,39 @@ class PreprocessingLog(TimestampedProjectMixin, Base):
 # Engine and sessions
 # --------------------------------------------------------------------------------------
 
-#: ``check_same_thread=False`` because Starlette runs sync routes in a worker thread,
-#: which is not the thread that created the connection. Safe here: SQLAlchemy's pool
-#: hands one connection to one caller at a time.
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
-    future=True,
-)
+
+def engine_options(url: str) -> dict[str, Any]:
+    """How to connect to ``url``."""
+    # An error's text can reach a log or a stored job, so it must not repeat the values
+    # that were being written: they include email addresses and password hashes.
+    options: dict[str, Any] = {"hide_parameters": True}
+    if url.startswith("sqlite"):
+        # Starlette runs sync routes in a worker thread, which is not the thread that
+        # created the connection. Safe here: SQLAlchemy's pool hands one connection to
+        # one caller at a time.
+        return {**options, "connect_args": {"check_same_thread": False}}
+
+    connect: dict[str, Any] = {"connect_timeout": 5}
+    given = make_url(url).query
+    if "options" not in given:
+        # Timestamps come back in the session's zone. Without this that is whatever the
+        # server was installed with, and the API would report times at its offset.
+        connect["options"] = "-c timezone=UTC"
+    if "application_name" not in given:
+        connect["application_name"] = "mlbenchx"
+    return {
+        **options,
+        "connect_args": connect,
+        "pool_size": DB_POOL_SIZE,
+        "max_overflow": DB_MAX_OVERFLOW,
+        # A connection the server has closed, after a restart say, is replaced before it
+        # is used rather than failing somebody's request.
+        "pool_pre_ping": True,
+        "pool_recycle": 1800,
+    }
+
+
+engine = create_engine(DATABASE_URL, **engine_options(DATABASE_URL))
 
 if DATABASE_URL.startswith("sqlite"):
 
@@ -294,6 +326,18 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def take_turns(session: Session, name: str) -> None:
+    """Wait until nobody else is in the middle of ``name``, then hold it until the commit.
+
+    For the places that read a number and write the next one. A unique constraint already
+    stops two writers from keeping the same number, but the one that loses has to try
+    again, and six models reporting at once can use up its tries. SQLite lets one process
+    write at a time, so nothing is done there.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(name, 0))))
 
 
 # --- Whose rows a session may see ---------------------------------------------------
@@ -379,6 +423,37 @@ def init_db() -> None:
     because both are generated from the models above.
     """
     Base.metadata.create_all(engine)
+
+
+#: What to run when the schema is behind.
+MIGRATE = "cd backend && ../.venv/bin/python -m alembic upgrade head"
+
+
+def prepare_schema() -> None:
+    """Make sure the tables are there before the first request.
+
+    On SQLite missing tables are created, so a fresh checkout just runs. On PostgreSQL
+    nothing is created: tables made here would be unknown to Alembic, and its first real
+    migration would then fail because they already exist. The server refuses to start
+    instead, and says what to run.
+    """
+    if engine.dialect.name == "sqlite":
+        init_db()
+        return
+
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    with engine.connect() as connection:
+        present = set(inspect(connection).get_table_names())
+        revision = MigrationContext.configure(connection).get_current_revision()
+    missing = set(Base.metadata.tables) - present
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    head = ScriptDirectory(str(migrations)).get_current_head()
+    if missing or (revision is not None and revision != head):
+        raise RuntimeError(f"The database is not up to date. Run this, then start again: {MIGRATE}")
 
 
 # --------------------------------------------------------------------------------------
@@ -536,7 +611,7 @@ class Plan(TimestampedProjectMixin, Base):
         String(32), ForeignKey("plans.id", ondelete="SET NULL"), nullable=True
     )
 
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
     task: Mapped[str] = mapped_column(String(32), nullable=False)
     #: ``proposed`` until a user edits it, then ``edited``. Promoted out of the document
     #: because "show me the plans a user changed" should be a query.
@@ -579,7 +654,7 @@ class Run(TimestampedProjectMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
     task: Mapped[str] = mapped_column(String(32), nullable=False)
     seed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     test_size: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -647,7 +722,7 @@ class ExperimentRecord(TimestampedProjectMixin, Base):
     source_ref: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     dataset_name: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
     task: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
 
     #: Vectors stamped with a different version are never compared — see
@@ -735,7 +810,7 @@ class CachedResult(TimestampedProjectMixin, Base):
 
     #: The question half of the key. The same table asked a different question is a
     #: different experiment and gets its own row.
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
     task: Mapped[str] = mapped_column(String(32), nullable=False)
 
     #: Promoted out of ``models`` so a list of what is cached is a query rather than a
@@ -879,6 +954,8 @@ class ProgressEvent(TimestampedProjectMixin, Base):
 
     __table_args__ = (
         UniqueConstraint("stream_id", "seq", name="uq_progress_event_seq"),
+        # The sweep that keeps this table small reads by age.
+        Index("ix_progress_events_created_at", "created_at"),
     )
 
 
@@ -990,7 +1067,7 @@ class TrainedModel(TimestampedProjectMixin, Base):
     #: ``winner`` of the comparison, or ``tuned``.
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="winner")
     task: Mapped[str] = mapped_column(String(32), nullable=False)
-    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    target: Mapped[str] = mapped_column(Text, nullable=False)
 
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

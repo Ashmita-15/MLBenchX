@@ -593,7 +593,8 @@ def _tidy_headers(df: pd.DataFrame) -> tuple[int, dict[str, str | list[str]]]:
 
     for position, name in enumerate(source):
         original = str(name)
-        text = original.strip()
+        # A NUL is never part of a name, and PostgreSQL cannot store one.
+        text = original.replace("\x00", "").strip()
         if not text or text.lower().startswith("unnamed:"):
             text = f"column_{position + 1}"
         if text != original:
