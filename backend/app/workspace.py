@@ -38,6 +38,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.codegen import SourceFormat, explain_step, generate
+from app import limits
 from app.config import ALLOW_UNSANDBOXED_CODE, MAX_HISTORY_ENTRIES, PREVIEW_PAGE_SIZE
 from app.db import Compilation, Dataset, HistoryEntry, Workspace, get_session
 from app.executor import ExecutionError, run_pipeline, sandbox_status
@@ -638,6 +639,7 @@ def compile_pipeline(
     against the run before, and come back to it — none of which is possible if failures
     are discarded.
     """
+    limits.check_space(session)
     workspace = _get_workspace(workspace_id, session)
     config = _config_of(workspace)
     code, source = _code_to_run(workspace, (request or CompileRequest()).source)

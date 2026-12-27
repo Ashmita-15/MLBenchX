@@ -1,7 +1,7 @@
 """Where uploaded files and fitted pipelines are kept.
 
 The app never touches the filesystem directly. Everything goes through
-:class:`StorageBackend`, which has exactly four operations, none of which mention
+:class:`StorageBackend`, which has a handful of operations, none of which mention
 directories or paths-as-strings. The point is not that S3 is coming — it may never — but
 that the code which stores a fitted pipeline should not be the code that knows about
 file permissions, and separating them costs one small interface.
@@ -64,6 +64,10 @@ class StorageBackend(ABC):
     def exists(self, key: str) -> bool:
         """Whether anything is stored under ``key``."""
 
+    def size(self, key: str) -> int:
+        """Bytes stored under ``key``, or 0 when there is nothing."""
+        return len(self.get(key)) if self.exists(key) else 0
+
     @abstractmethod
     def delete(self, key: str) -> None:
         """Remove ``key``. Removing something absent is not an error."""
@@ -107,6 +111,12 @@ class LocalStorage(StorageBackend):
 
     def exists(self, key: str) -> bool:
         return self.path_for(key).is_file()
+
+    def size(self, key: str) -> int:
+        try:
+            return self.path_for(key).stat().st_size
+        except FileNotFoundError:
+            return 0
 
     def delete(self, key: str) -> None:
         path = self.path_for(key)

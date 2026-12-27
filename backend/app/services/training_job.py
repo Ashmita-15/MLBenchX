@@ -27,10 +27,12 @@ from typing import Any
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app import limits
 from app.config import SEED, TRAINING_CONCURRENCY
 from app.db import CachedResult, Dataset, Run, SessionLocal, TrainingJob, scope_to
 from app.services import jobs, results, reuse, training
 from app.services.families import label as family_label
+from app.services.recovery import missing_part
 
 __all__ = ["dispatch", "fit_part", "finish_job", "serve_from_cache"]
 
@@ -93,6 +95,10 @@ def fit_part(job_id: str, run_id: str, family: str) -> dict[str, Any]:
     session = SessionLocal()
     try:
         run = _load(session, run_id)
+        job = session.get(TrainingJob, job_id)
+        if job is not None and job.status in ("succeeded", "failed"):
+            # Handed out a second time after its first worker vanished, and since closed.
+            return missing_part(family)
         classification = training.is_classification(run.task)
         kind = "classification" if classification else "regression"
         seed = run.seed or SEED
@@ -123,6 +129,7 @@ def fit_part(job_id: str, run_id: str, family: str) -> dict[str, Any]:
             "started": outcome.started,
             "finished": outcome.finished,
         }
+        jobs.put_part(job_id, part)
 
         metrics = outcome.payload.get("metrics") or {}
         primary = training.PRIMARY_METRIC[kind]
@@ -188,12 +195,17 @@ def finish_job(job_id: str, run_id: str, parts: list[dict[str, Any]]) -> dict[st
         job = session.get(TrainingJob, job_id)
         if job is None:
             raise jobs.JobError(f"There is no training job {job_id!r}.")
+        if job.status in ("succeeded", "failed"):
+            return {}
         run = _load(session, run_id)
         started_at = jobs.as_utc(job.started_at or job.created_at)
 
         jobs.record(session, job_id, jobs.event(
             phase="assemble", subject="leaderboard", state="started",
-            fact=f"All {len(parts)} families reported. Ranking them against the baseline.",
+            fact=(
+                f"{sum(part['payload']['status'] == 'succeeded' for part in parts)} of {len(parts)} "
+                "families have a score. Ranking them against the baseline."
+            ),
             evidence={"families": families},
         ))
         session.commit()
@@ -453,6 +465,17 @@ def dispatch(
             "means a high-cardinality column was one-hot encoded; change its encoding in "
             "the plan to frequency or target encoding and run again."
         )
+
+    # One job at a time for each account, so that one person cannot hold every worker.
+    # A second click on the same run is given the job the first one started.
+    under_way = limits.unfinished_job(session, run.project_id)
+    if under_way is not None:
+        if under_way.run_id == run.id and under_way.kind == "train":
+            return under_way
+        raise limits.LimitReached(
+            "You already have a training or tuning job under way. Let it finish, then start another."
+        )
+    limits.check_space(session)
 
     job = jobs.create_job(session, run, chosen)
     job_id, run_id = job.id, run.id

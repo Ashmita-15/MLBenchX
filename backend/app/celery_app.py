@@ -18,7 +18,7 @@ transport, which needs nothing installed::
     MLBENCHX_BROKER_URL="filesystem://" \\
     MLBENCHX_BROKER_FOLDER=/tmp/mlbenchx-broker \\
     MLBENCHX_RESULT_BACKEND="db+sqlite:////tmp/mlbenchx-results.db" \\
-    .venv/bin/celery -A app.celery_app.celery worker --concurrency=3 --loglevel=info
+    .venv/bin/celery -A app.celery_app.celery worker --loglevel=info
 
 That is a development convenience, not a recommendation: the filesystem transport polls
 directories and has no redelivery guarantees worth the name. It matters more than it did
@@ -34,7 +34,9 @@ from pathlib import Path
 from celery import Celery
 from celery.signals import worker_process_init
 
-from app.config import BROKER_URL, CELERY_TASK_TIME_LIMIT, RESULT_BACKEND, TRAINING_CONCURRENCY
+from app.config import (
+    BROKER_URL, CELERY_TASK_TIME_LIMIT, RESULT_BACKEND, TRAINING_CONCURRENCY, WORKER_MEMORY_MB,
+)
 
 __all__ = ["celery"]
 
@@ -82,6 +84,7 @@ celery.conf.update(
     worker_prefetch_multiplier=1,
     task_acks_late=True,
     worker_concurrency=TRAINING_CONCURRENCY,
+    worker_max_memory_per_child=WORKER_MEMORY_MB * 1024,
     # One queue, carrying two kinds of work: the six model fits, and — since runs moved
     # off the web process — the preprocessing runs themselves. The name is older than
     # the second of those and is kept because it is what a deployment's worker command
@@ -101,7 +104,13 @@ celery.conf.update(
     # which is both true and actionable. A broker that is up but momentarily busy is
     # still covered: three tries is plenty for that, and it is not the case worth
     # tuning for.
-    broker_transport_options={**_transport_options(), "socket_timeout": 3},
+    #
+    # ``visibility_timeout`` is when Redis hands a task to another worker because the one
+    # that took it vanished. Longer than any task may run, so that a slow task is never
+    # started twice.
+    broker_transport_options={
+        **_transport_options(), "socket_timeout": 3, "visibility_timeout": CELERY_TASK_TIME_LIMIT * 2,
+    },
     broker_connection_timeout=3,
     task_publish_retry_policy={
         "max_retries": 2,

@@ -166,7 +166,7 @@ def test_what_cannot_be_tuned_is_refused(client: TestClient, run_id: str) -> Non
         session.commit()
     try:
         answer = client.post(base, json={"family": "knn"})
-        assert answer.status_code == 400 and "already" in answer.json()["error"]
+        assert answer.status_code == 429 and "already" in answer.json()["error"]
     finally:
         with SessionLocal() as session:
             session.delete(session.get(TrainingJob, "still-going"))

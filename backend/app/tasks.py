@@ -20,13 +20,14 @@ from celery import chord
 from kombu.exceptions import KombuError
 
 from app.celery_app import celery
-from app.services import planning, training, tuning
+from app.services import planning, recovery, training, tuning
 from app.services.training_job import finish_job, fit_part
 
 __all__ = [
     "run_plan_task",
     "fit_family_task",
     "finish_job_task",
+    "close_lost_task",
     "QueueUnavailable",
     "dispatch_run",
     "dispatch_chord",
@@ -76,6 +77,17 @@ def tune_task(self, job_id: str, run_id: str) -> str:
     return tuning.run_search(job_id, run_id)
 
 
+@celery.task(name="mlbenchx.close_lost", ignore_result=True)
+def close_lost_task(what: str) -> str:
+    """Deal with work whose process was stopped. Celery sends this when that happens.
+
+    One argument, ``"run:<id>"`` or ``"job:<id>"``, because Celery calls a failure handler
+    that takes more inside whichever process noticed, instead of as a task of its own.
+    """
+    kind, _, row_id = what.partition(":")
+    return recovery.close(kind, row_id)
+
+
 class QueueUnavailable(RuntimeError):
     """The work could not be handed to the workers.
 
@@ -100,7 +112,9 @@ def dispatch_run(run_id: str, streams: Sequence[str] = ()) -> str:
     which of them it was.
     """
     try:
-        result = run_plan_task.delay(run_id, list(streams))
+        result = run_plan_task.apply_async(
+            (run_id, list(streams)), link_error=close_lost_task.si(f"run:{run_id}")
+        )
     except (KombuError, OSError, RuntimeError) as exc:
         raise QueueUnavailable(str(exc) or type(exc).__name__) from exc
     return str(result.id)
@@ -109,7 +123,9 @@ def dispatch_run(run_id: str, streams: Sequence[str] = ()) -> str:
 def dispatch_tuning(job_id: str, run_id: str) -> str:
     """Put one search on the queue, and return the task's id."""
     try:
-        return str(tune_task.delay(job_id, run_id).id)
+        return str(tune_task.apply_async(
+            (job_id, run_id), link_error=close_lost_task.si(f"job:{job_id}")
+        ).id)
     except (KombuError, OSError, RuntimeError) as exc:
         raise QueueUnavailable(str(exc) or type(exc).__name__) from exc
 
@@ -125,7 +141,10 @@ def dispatch_chord(job_id: str, run_id: str) -> str:
         fit_family_task.s(job_id, run_id, family) for family in training.FAMILIES
     ]
     try:
-        result = chord(header)(finish_job_task.s(job_id, run_id))
+        ranking = finish_job_task.s(job_id, run_id)
+        # Also what runs when one of the six is lost, since the ranking then never starts.
+        ranking.link_error(close_lost_task.si(f"job:{job_id}"))
+        result = chord(header)(ranking)
     except (KombuError, OSError, RuntimeError) as exc:
         raise QueueUnavailable(str(exc) or type(exc).__name__) from exc
     return str(result.id)

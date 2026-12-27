@@ -2,7 +2,7 @@
 
 import { Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api, type DatasetSummary } from "../api";
+import { ApiError, api, type DatasetSummary, type Usage } from "../api";
 import { DeleteDataset } from "../components/DeleteDataset";
 import {
   Alert,
@@ -21,9 +21,12 @@ import { navigate, sectionHref } from "../lib/router";
 import { Field, FieldHeader } from "../shell/AppShell";
 
 const EXTENSIONS = [".csv", ".tsv", ".txt", ".xlsx", ".xls", ".xlsm", ".json", ".jsonl", ".ndjson", ".parquet", ".pq"];
-/** The server's default limit. The server enforces its own, and its answer wins; this
- *  only saves sending a file that is certain to be refused. */
-const MAX_BYTES = 50 * 1024 * 1024;
+/** The server's default limit, until it has said what its own is. Checking here only saves
+ *  sending a file that is certain to be refused. */
+const MAX_BYTES = 25 * 1024 * 1024;
+
+/** A limit, which is always a round number: "25 MB", "1 GB". */
+const size = (value: number) => bytes(value).replace(".0 ", " ");
 
 type SortKey = "filename" | "n_rows" | "n_columns" | "size_bytes" | "health_score" | "created_at";
 type UploadState =
@@ -34,9 +37,11 @@ type UploadState =
 
 function UploadPanel({
   datasets,
+  limit,
   onUploaded,
 }: {
   datasets: DatasetSummary[];
+  limit: number;
   onUploaded: (dataset: DatasetSummary) => void;
 }) {
   const [state, setState] = useState<UploadState>({ phase: "idle" });
@@ -59,8 +64,8 @@ function UploadPanel({
         setError(`${file.name} is not a supported format. Use ${EXTENSIONS.join(", ")}.`);
         return;
       }
-      if (file.size > MAX_BYTES) {
-        setError(`${file.name} is ${bytes(file.size)}. The limit is 50 MB.`);
+      if (file.size > limit) {
+        setError(`${file.name} is ${bytes(file.size)}. The limit is ${size(limit)}.`);
         return;
       }
       setState({ phase: "sending", name: file.name, fraction: 0 });
@@ -86,7 +91,7 @@ function UploadPanel({
         setError(caught instanceof ApiError ? caught.message : "The file could not be read.");
       }
     },
-    [datasets, onUploaded],
+    [datasets, limit, onUploaded],
   );
 
   return (
@@ -130,7 +135,7 @@ function UploadPanel({
             <>
               <p className="font-display text-page font-semibold text-text">Drop a file here</p>
               <p className="mt-1.5 text-body text-muted">
-                CSV, TSV, text, Excel, JSON, JSON Lines or Parquet, up to 50 MB. The first row should hold column names.
+                CSV, TSV, text, Excel, JSON, JSON Lines or Parquet, up to {size(limit)}. The first row should hold column names.
               </p>
             </>
           )}
@@ -191,6 +196,16 @@ export function Datasets() {
   const [format, setFormat] = useState("all");
   const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({ key: "created_at", descending: true });
   const [deleting, setDeleting] = useState<DatasetSummary | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  // Asked again whenever a dataset comes or goes. The page works without the answer.
+  const count = datasets?.length;
+  useEffect(() => {
+    let current = true;
+    api.usage().then((now) => current && setUsage(now)).catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [count]);
 
   const load = useCallback(() => {
     setError(null);
@@ -249,6 +264,7 @@ export function Datasets() {
         visual={
           <UploadPanel
             datasets={datasets ?? []}
+            limit={usage?.upload_bytes_allowed ?? MAX_BYTES}
             onUploaded={(dataset) => setDatasets((current) => [dataset, ...(current ?? [])])}
           />
         }
@@ -269,7 +285,14 @@ export function Datasets() {
           </div>
         ) : (
           <section aria-label="Uploaded datasets">
-            <h2 className="mb-5 font-display text-page font-semibold">{plural(datasets.length, "dataset")} so far</h2>
+            <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+              <h2 className="font-display text-page font-semibold">{plural(datasets.length, "dataset")} so far</h2>
+              {usage ? (
+                <p className="tnum text-table text-muted">
+                  Using {bytes(usage.bytes_used)} of {size(usage.bytes_allowed)}, models included
+                </p>
+              ) : null}
+            </div>
             <div className="mb-5 flex flex-wrap items-center gap-3">
               <SearchInput value={query} onChange={setQuery} label="Search by filename" className="w-64 max-w-full" />
               {formats.length > 1 ? (

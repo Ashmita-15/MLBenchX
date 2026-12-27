@@ -11,8 +11,8 @@ again without recomputing anything.
 preprocess in one round trip. The interface is a single screen and this is what it
 needs; they are wrappers over the resource routes, not a second implementation.
 
-Everything is synchronous because everything finishes in well under a second on the file
-sizes this is built for. A job queue here would be machinery with nothing to do.
+These run on the server's threads, a few at a time (:mod:`app.limits`). Preparing a
+reviewed plan and training models take longer and go to the workers.
 
 Runs stay in a small in-memory cache as well as the database. The cache holds the fitted
 pipeline and the prepared frames, which are expensive to rebuild and cheap to keep for
@@ -35,7 +35,7 @@ from typing import Any
 
 import joblib
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -53,7 +53,6 @@ from app.config import (
     MIN_ROWS,
     SEED,
     TEST_SIZE,
-    UPLOAD_CHUNK_BYTES,
 )
 from app.db import (
     Dataset,
@@ -63,6 +62,7 @@ from app.db import (
     get_session,
     prepare_schema,
 )
+from app.limits import LimitBody, LimitReached, check_space, heavy
 from app.schemas import (
     AnalysisResponse,
     DatasetDetail,
@@ -87,6 +87,7 @@ from app.services.ingest import (
     loader_source,
     read_upload,
 )
+from app.services.recovery import close_if_lost
 from app.services.screening import (
     correlated_pairs,
     identifier_screen,
@@ -155,27 +156,6 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def _reject_oversized_bodies(request: Request, call_next):
-    """Refuse an oversized upload from its headers, before a byte of it is parsed.
-
-    Checking the size inside the route is too late: by then Starlette's multipart
-    parser has already spooled the whole body to a temporary file, so a multi-gigabyte
-    POST costs the disk whatever it wants before we get a say. ``Content-Length`` is
-    declared before the body arrives, which is the only point at which refusing is free.
-
-    A chunked request declares no length, so the route's own streaming cap in
-    :func:`_read_capped` remains the backstop rather than the primary defence.
-    """
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
-        return JSONResponse(
-            status_code=413,
-            content={"error": _too_large_message()},
-        )
-    return await call_next(request)
-
-
 def _too_large_message() -> str:
     return (
         f"That file is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB. "
@@ -183,20 +163,15 @@ def _too_large_message() -> str:
     )
 
 
-async def _read_capped(upload: UploadFile) -> bytes:
-    """Read an upload, giving up as soon as it exceeds the cap.
+app.add_middleware(LimitBody, limit=MAX_UPLOAD_BYTES, message=_too_large_message())
 
-    Nothing larger than the cap is ever held, so the ceiling on memory is the cap
-    itself rather than whatever the client decided to send.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := await upload.read(UPLOAD_CHUNK_BYTES):
-        total += len(chunk)
-        if total > MAX_UPLOAD_BYTES:
-            raise UserFacingError(_too_large_message())
-        chunks.append(chunk)
-    return b"".join(chunks)
+
+def _read_capped(upload: UploadFile) -> bytes:
+    """The upload's bytes. :class:`~app.limits.LimitBody` has already refused a larger one."""
+    raw = upload.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise UserFacingError(_too_large_message())
+    return raw
 
 
 _UNSAFE_IN_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -216,7 +191,8 @@ def _safe_filename(name: str, fallback: str) -> str:
 
 
 app.include_router(auth_router)
-app.include_router(workspace_router)
+# Every page of the workspace reads the whole table.
+app.include_router(workspace_router, dependencies=[Depends(heavy, scope="function")])
 app.include_router(planning_router)
 app.include_router(metalearning_router)
 app.include_router(models_router)
@@ -305,6 +281,11 @@ def _envelope(
 @app.exception_handler(UserFacingError)
 async def _user_facing(_request, exc: UserFacingError) -> JSONResponse:
     return _envelope(400, str(exc))
+
+
+@app.exception_handler(LimitReached)
+async def _limit_reached(_request, exc: LimitReached) -> JSONResponse:
+    return _envelope(exc.status, str(exc))
 
 
 @app.exception_handler(AuthError)
@@ -427,6 +408,7 @@ def _ingest_dataset(
     for this dataset — profile it, preprocess it with different options — starts from
     exactly the file the user sent rather than from a frame we happen to still have.
     """
+    check_space(session, len(raw_bytes), dataset=True)
     try:
         ingested: IngestResult = read_upload(raw_bytes, filename)
     except IngestError as exc:
@@ -803,13 +785,18 @@ def _latest_run(dataset_id: str, session: Session) -> PreprocessingRun:
     status_code=201,
     responses={400: {"model": ErrorResponse}, 413: {"model": ErrorResponse}},
     summary="Upload a dataset",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def create_dataset(
+def create_dataset(
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
 ) -> Any:
-    """Store an uploaded spreadsheet and record what it is. Nothing is fitted here."""
-    raw = await _read_capped(file)
+    """Store an uploaded spreadsheet and record what it is. Nothing is fitted here.
+
+    A plain function, like every route that reads a table, so that it runs on a thread. In
+    an ``async`` one, everybody else would wait until the file had been read.
+    """
+    raw = _read_capped(file)
     dataset, ingested = _ingest_dataset(raw, file.filename or "upload.csv", session)
     document = profiling.build_profile(
         ingested.frame, duplicate_rows=ingested.duplicate_rows
@@ -850,7 +837,7 @@ def _dataset_detail(
     response_model=list[DatasetSummary],
     summary="List uploaded datasets",
 )
-async def list_datasets(
+def list_datasets(
     limit: int = 50, session: Session = Depends(get_session)
 ) -> Any:
     """Most recently uploaded first."""
@@ -865,7 +852,7 @@ async def list_datasets(
     responses={404: {"model": ErrorResponse}},
     summary="Fetch one dataset",
 )
-async def get_dataset(dataset_id: str, session: Session = Depends(get_session)) -> Any:
+def get_dataset(dataset_id: str, session: Session = Depends(get_session)) -> Any:
     dataset = _get_dataset(dataset_id, session)
     return _dataset_detail(dataset, None, session)
 
@@ -874,8 +861,9 @@ async def get_dataset(dataset_id: str, session: Session = Depends(get_session)) 
     "/api/datasets/{dataset_id}/problems",
     responses={404: {"model": ErrorResponse}},
     summary="What questions this dataset could answer",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def get_problems(
+def get_problems(
     dataset_id: str,
     limit: int = 8,
     session: Session = Depends(get_session),
@@ -921,8 +909,9 @@ async def get_problems(
     response_model=ProfileResponse,
     responses={404: {"model": ErrorResponse}},
     summary="Profile a dataset",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def get_profile(dataset_id: str, session: Session = Depends(get_session)) -> Any:
+def get_profile(dataset_id: str, session: Session = Depends(get_session)) -> Any:
     """Per-column measurements, duplicates, correlated pairs and the health score.
 
     Served from the stored profile when there is one. A dataset uploaded before this
@@ -949,8 +938,9 @@ async def get_profile(dataset_id: str, session: Session = Depends(get_session)) 
     response_model=AnalysisResponse,
     responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
     summary="Run the preprocessing pipeline",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def preprocess_dataset(
+def preprocess_dataset(
     dataset_id: str,
     options: PreprocessRequest | None = None,
     session: Session = Depends(get_session),
@@ -960,6 +950,7 @@ async def preprocess_dataset(
     Running this twice with different options produces two runs against the same
     dataset rather than overwriting the first.
     """
+    check_space(session)
     dataset = _get_dataset(dataset_id, session)
     ingested = _reload(dataset)
     payload = _preprocess(dataset, ingested, options or PreprocessRequest(), session)
@@ -973,7 +964,7 @@ async def preprocess_dataset(
     responses={404: {"model": ErrorResponse}},
     summary="Read the glass-box log",
 )
-async def get_preprocess_log(
+def get_preprocess_log(
     dataset_id: str,
     run_id: str | None = None,
     session: Session = Depends(get_session),
@@ -998,7 +989,7 @@ async def get_preprocess_log(
     responses={404: {"model": ErrorResponse}},
     summary="Re-read a completed run",
 )
-async def get_run(run_id: str, session: Session = Depends(get_session)) -> Any:
+def get_run(run_id: str, session: Session = Depends(get_session)) -> Any:
     """One run, by id.
 
     Two kinds of run answer here, and which one you get depends on the id:
@@ -1019,6 +1010,7 @@ async def get_run(run_id: str, session: Session = Depends(get_session)) -> Any:
 
     durable = session.get(PlanRun, run_id)
     if durable is not None:
+        close_if_lost(session, durable)
         return run_view(durable)
 
     # The legacy document, serialised through the model that used to be this route's
@@ -1041,8 +1033,9 @@ async def get_run(run_id: str, session: Session = Depends(get_session)) -> Any:
     response_model=AnalysisResponse,
     responses={400: {"model": ErrorResponse}, 413: {"model": ErrorResponse}},
     summary="Upload and analyse in one call",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def analyse(
+def analyse(
     file: UploadFile = File(...),
     goal: str = Form(""),
     target: str | None = Form(None),
@@ -1051,7 +1044,7 @@ async def analyse(
     session: Session = Depends(get_session),
 ) -> Any:
     """Analyse an uploaded spreadsheet and return the full explanation."""
-    raw = await _read_capped(file)
+    raw = _read_capped(file)
     payload = _analyse(
         raw,
         file.filename or "upload.csv",
@@ -1070,8 +1063,9 @@ async def analyse(
     response_model=AnalysisResponse,
     responses={400: {"model": ErrorResponse}},
     summary="Analyse the bundled example",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def example(
+def example(
     goal: str = Form("which students will fail"),
     target: str | None = Form(None),
     scaler: str = Form(DEFAULT_SCALER),
@@ -1108,7 +1102,7 @@ async def example(
     responses={404: {"model": ErrorResponse}},
     summary="Download the prepared training data",
 )
-async def download_data(run_id: str, session: Session = Depends(get_session)) -> PlainTextResponse:
+def download_data(run_id: str, session: Session = Depends(get_session)) -> PlainTextResponse:
     """The cleaned training data: every prepared feature, plus the column being predicted."""
     run = _get_run(run_id, session)
     cached = _RUNS.get(run_id)
@@ -1142,8 +1136,9 @@ async def download_data(run_id: str, session: Session = Depends(get_session)) ->
     "/api/runs/{run_id}/script.py",
     responses={404: {"model": ErrorResponse}},
     summary="Download reproducing Python",
+    dependencies=[Depends(heavy, scope="function")],
 )
-async def download_script(run_id: str, session: Session = Depends(get_session)) -> PlainTextResponse:
+def download_script(run_id: str, session: Session = Depends(get_session)) -> PlainTextResponse:
     """Python that reproduces this preparation exactly, split included."""
     run = _get_run(run_id, session)
     cached = _RUNS.get(run_id)

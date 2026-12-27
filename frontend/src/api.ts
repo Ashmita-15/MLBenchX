@@ -1085,6 +1085,15 @@ export type TuningJob = Omit<TrainingJob, "result"> & {
 
 export type TuningList = { run_id: string; efforts: Record<string, number>; most: number; jobs: TuningJob[] };
 
+/** What the account keeps on the server, and the most it may keep. */
+export type Usage = {
+  bytes_used: number;
+  bytes_allowed: number;
+  datasets: number;
+  datasets_allowed: number;
+  upload_bytes_allowed: number;
+};
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
@@ -1201,6 +1210,8 @@ export const api = {
 
   /** The route returns 50 unless asked, which silently hid older uploads. 200 is its cap. */
   listDatasets: () => request<DatasetSummary[]>("/api/datasets?limit=200"),
+
+  usage: () => request<Usage>("/api/usage"),
 
   readDataset: (datasetId: string) => request<DatasetDetail>(`/api/datasets/${datasetId}`),
 

@@ -15,17 +15,16 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from threadpoolctl import threadpool_limits
 
-from app import config
-from app.db import Run, SessionLocal, TrainingJob, scope_to, take_turns
+from app import config, limits
+from app.db import Run, SessionLocal, TrainingJob, scope_to
 from app.services import evaluation, explainability, jobs, models, training
 from app.services.families import FAMILIES, label as family_label
 from app.services.originals import original_rows
@@ -227,16 +226,11 @@ def dispatch(session: Session, run: Run, family: str, effort: str) -> TrainingJo
             f"{family_label(family, kind)} is only run on up to {limit:,} prepared columns, and "
             f"this table has {wide:,}."
         )
-    # One at a time for each account, so that one person cannot hold every worker. A job
-    # older than any worker is allowed to live was lost with its worker and doesn't count.
-    take_turns(session, f"tuning:{run.project_id}")
-    recent = datetime.now(timezone.utc) - timedelta(seconds=config.CELERY_TASK_TIME_LIMIT + 300)
-    busy = session.scalars(select(TrainingJob).where(
-        TrainingJob.kind == "tune", TrainingJob.status.in_(["queued", "running"]),
-        TrainingJob.created_at > recent,
-    )).first()
-    if busy is not None:
-        raise jobs.JobError("You already have a tuning job running. Wait for it to finish, then start another.")
+    if limits.unfinished_job(session, run.project_id) is not None:
+        raise limits.LimitReached(
+            "You already have a training or tuning job under way. Let it finish, then start another."
+        )
+    limits.check_space(session)
 
     job = jobs.create_job(session, run, "celery")
     job.kind, job.options = "tune", {
@@ -279,6 +273,8 @@ def run_search(job_id: str, run_id: str) -> str:
         job = session.get(TrainingJob, job_id)
         if job is None:
             raise jobs.JobError(f"There is no tuning job {job_id!r}.")
+        if job.status in ("succeeded", "failed"):
+            return job.status
         jobs.mark_running(session, job)
         session.commit()
         result = _work(session, run, job)

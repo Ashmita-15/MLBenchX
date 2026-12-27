@@ -46,7 +46,7 @@ ML-BenchX keeps the evidence:
 
 | Area | What you get |
 |---|---|
-| **Import** | CSV, TSV, Excel, JSON, JSON Lines and Parquet, up to 50 MB by default. Encodings, separators and common blank markers are detected, and every repair is recorded. |
+| **Import** | CSV, TSV, Excel, JSON, JSON Lines and Parquet, up to 25 MB by default. Encodings, separators and common blank markers are detected, and every repair is recorded. |
 | **Data health** | A score out of 100 built from completeness, validity, consistency, uniqueness, feature quality and distribution, with the arithmetic shown. |
 | **Preprocessing plan** | One decision per column with its reason and its alternatives. A preview shows how a change would affect the health score before you apply it. |
 | **Leakage checks** | Columns that identify a row or give away the target are flagged and excluded. You can put a column back if you disagree. |
@@ -159,8 +159,10 @@ cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8000
 **Training worker**
 
 ```bash
-cd backend && ../.venv/bin/celery -A app.celery_app.celery worker --concurrency=3 -Q training --loglevel=info
+cd backend && ../.venv/bin/celery -A app.celery_app.celery worker -Q training --loglevel=info
 ```
+
+The worker fits `MLBENCHX_TRAINING_CONCURRENCY` models at once. Keep it at 2 on a server with 2 processors and 4 GB of memory.
 
 **Web app**
 
@@ -347,7 +349,13 @@ Settings are read from `.env` at the repository root, or from environment variab
 | `MLBENCHX_TUNE_MAX_TRIALS` | `40` | Most settings one tuning job tries |
 | `MLBENCHX_PREDICT_MAX_ROWS` | `100000` | Most rows in one prediction file |
 | `MLBENCHX_EXPLAIN_BUDGET_SECONDS` | `30` | Target time for explaining the selected model |
-| `MLBENCHX_MAX_UPLOAD_BYTES` | `52428800` | Largest upload, 50 MB |
+| `MLBENCHX_TRAINING_CONCURRENCY` | `2` | Models a worker fits at once |
+| `MLBENCHX_WORKER_MEMORY_MB` | `700` | A worker process larger than this is replaced after its task |
+| `MLBENCHX_MAX_UPLOAD_BYTES` | `26214400` | Largest upload, 25 MB. A table needs about 14 times its file size in memory while it is read |
+| `MLBENCHX_HEAVY_REQUESTS` | `3` | Large tables each API process reads at once. Others wait their turn |
+| `MLBENCHX_ACCOUNT_STORAGE_BYTES` | `1073741824` | Space for each account, 1 GB, counting models and results |
+| `MLBENCHX_ACCOUNT_DATASETS` | `100` | Datasets each account may keep |
+| `MLBENCHX_ACCOUNT_RUNS` | `3` | Preparations each account may have waiting |
 | `MLBENCHX_TEST_SIZE` | `0.2` | Share of rows held out |
 | `MLBENCHX_SEED` | `42` | Seed for splits and models |
 | `MLBENCHX_LLM_ENABLED` | `0` | Turns on the advisory layer |
@@ -409,6 +417,7 @@ backend/
     config.py            Every setting and threshold
     db.py                Tables, connections and who may see which rows
     move_to_postgres.py  Copies a SQLite database into PostgreSQL
+    limits.py            What one account may use, and how large tables take turns
     services/
       ingest.py          File reading and repair
       screening.py       Identifier and target-leakage checks
@@ -442,7 +451,7 @@ frontend/
 cd backend && ../.venv/bin/python -m pytest
 ```
 
-The suite has more than 960 tests and must keep at least 80% coverage. It uses a temporary SQLite database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
+The suite has more than 1,000 tests and must keep at least 80% coverage. It uses a temporary SQLite database and storage folder, never your own, and needs neither Redis nor a worker. A full run takes several minutes, so while you work, run one file:
 
 ```bash
 cd backend && ../.venv/bin/python -m pytest tests/test_explainability.py --no-cov
@@ -499,7 +508,8 @@ Whoever runs the server can read what is stored on it. Keep secrets in `.env`, w
 - **Email and password only.** There is no single sign-on or second factor.
 - **Probabilities are not calibrated.** They show which answer the model finds likelier, not exact odds.
 - **Tabular data only.** Images, audio, free text and time-series forecasting are not supported.
-- **No storage quota.** An account can fill the disk.
+- **One job at a time.** Each account trains or tunes one thing at a time, so that nobody waits behind one person.
+- **Interrupted work is not resumed.** If a worker is stopped, the models that finished are still ranked. Otherwise the job is marked as failed and has to be started again.
 - **Local file storage.** The API and workers must share the same storage folder.
 - **Large tables are sampled for some models.** The comparison shows how many rows each model used.
 - **Explanations describe the model, not the world.** A high SHAP value does not show that a column causes the outcome.

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 import mlbenchx_runtime as runtime
 from app import config
 from app.db import TrainedModel, get_session
+from app.limits import heavy
 from app.services import models, tuning
 from app.services.ingest import IngestError, _check_content
 from app.storage import StorageError, get_storage
@@ -103,7 +104,11 @@ def _summary(answers: pd.Series, classes: bool) -> dict[str, Any]:
     return {"lowest": _plain(answers.min()), "middle": _plain(answers.median()), "highest": _plain(answers.max())}
 
 
-@router.post("/{model_id}/predict", summary="Predict a file of new rows")
+@router.post(
+    "/{model_id}/predict",
+    summary="Predict a file of new rows",
+    dependencies=[Depends(heavy, scope="function")],
+)
 def predict_file(
     model_id: str, request: Request, file: UploadFile = File(...), format: str = "json",
     session: Session = Depends(get_session),

@@ -74,8 +74,12 @@ if "pytest" not in sys.modules and _ENV_FILE.is_file():
 
 __all__ = [
     "MAX_UPLOAD_BYTES",
+    "ACCOUNT_STORAGE_BYTES",
+    "ACCOUNT_DATASETS",
+    "ACCOUNT_RUNS",
+    "HEAVY_REQUESTS",
+    "HEAVY_WAIT_SECONDS",
     "MIN_ROWS",
-    "UPLOAD_CHUNK_BYTES",
     "MISSING_MARKERS",
     "MISSING_WORDS",
     "PLACEHOLDER_WORD_MAX_SHARE",
@@ -127,6 +131,7 @@ __all__ = [
     "PROGRESS_POLL_SECONDS",
     "PROGRESS_HEARTBEAT_SECONDS",
     "TRAINING_CONCURRENCY",
+    "WORKER_MEMORY_MB",
     "CV_FOLDS",
     "CV_MIN_FOLDS",
     "CV_TIE_TOLERANCE",
@@ -191,12 +196,9 @@ def _bool(name: str, default: bool) -> bool:
 # --------------------------------------------------------------------------------------
 
 #: Largest upload accepted, in bytes. Big enough for any spreadsheet a person assembled
-#: by hand, small enough that a mis-dragged folder cannot exhaust the machine.
-MAX_UPLOAD_BYTES = _int("MAX_UPLOAD_BYTES", 50 * 1024 * 1024)
-
-#: Read size when streaming an upload. Only affects how quickly an oversized file is
-#: rejected, not what is accepted.
-UPLOAD_CHUNK_BYTES = _int("UPLOAD_CHUNK_BYTES", 1024 * 1024)
+#: by hand, small enough that reading several at once fits in a small server: a table
+#: takes roughly fourteen times its file size in memory while it is being read.
+MAX_UPLOAD_BYTES = _int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024)
 
 #: Below this many rows a train/test split cannot say anything meaningful: a 20% holdout
 #: of 40 rows is 8 rows, and any score computed on 8 rows is noise.
@@ -530,8 +532,9 @@ DB_MAX_OVERFLOW = _int("DB_MAX_OVERFLOW", 10)
 STORAGE_ROOT = Path(_str("STORAGE_ROOT", str(_BACKEND_ROOT / "storage")))
 
 #: How many analysed runs to keep hot in memory. The database is the source of truth;
-#: this only avoids re-reading and re-fitting for the run the user is looking at.
-MAX_RUNS_IN_MEMORY = _int("MAX_RUNS_IN_MEMORY", 20)
+#: this only avoids re-reading and re-fitting for the run the user is looking at. Each
+#: one holds a whole prepared table, so a few is plenty.
+MAX_RUNS_IN_MEMORY = _int("MAX_RUNS_IN_MEMORY", 2)
 
 
 # --------------------------------------------------------------------------------------
@@ -567,10 +570,9 @@ PROGRESS_TTL_SECONDS = _int("PROGRESS_TTL_SECONDS", 24 * 60 * 60)
 PROGRESS_STREAM_TIMEOUT_SECONDS = _int("PROGRESS_STREAM_TIMEOUT_SECONDS", 300)
 
 #: How often the stream looks for new events. The events are produced in a worker thread
-#: and read on the event loop, and this is the latency that costs: a tenth of a second
-#: on a progress bar, against the cost of handing each event across threads into a
-#: running loop.
-PROGRESS_POLL_SECONDS = _float("PROGRESS_POLL_SECONDS", 0.1)
+#: and this is the latency that costs: a quarter of a second on a progress bar, against
+#: one small query each time for everybody who is watching.
+PROGRESS_POLL_SECONDS = _float("PROGRESS_POLL_SECONDS", 0.25)
 
 #: How often an idle stream sends a comment line. Proxies and load balancers close a
 #: connection that has said nothing for a while, and an SSE comment is the cheapest
@@ -582,13 +584,17 @@ PROGRESS_HEARTBEAT_SECONDS = _int("PROGRESS_HEARTBEAT_SECONDS", 15)
 # Training execution
 # --------------------------------------------------------------------------------------
 
-#: How many families a worker fits at once — Celery's ``worker_concurrency``. Three
-#: rather than six on purpose: each estimator is already using BLAS threads underneath,
-#: so six concurrent fits on a four-core box oversubscribe it and the wall clock gets
-#: *worse*. Raise it where there are cores to spare, or run more worker processes; the
+#: How many families a worker fits at once — Celery's ``worker_concurrency``. Two, for
+#: a server with two processors and 4 GB of memory: every process loads the libraries and
+#: its own copy of the table. Raise it where there are cores to spare, or run more worker processes; the
 #: UI reads the measured overlap, not this number, so a change here cannot make the
 #: interface claim a parallelism that did not happen.
-TRAINING_CONCURRENCY = _int("TRAINING_CONCURRENCY", 3)
+TRAINING_CONCURRENCY = _int("TRAINING_CONCURRENCY", 2)
+
+#: A worker process that has grown past this many megabytes is replaced once its task
+#: ends. Python rarely gives memory back, so one large table would otherwise occupy it
+#: until the next restart.
+WORKER_MEMORY_MB = _int("WORKER_MEMORY_MB", 700)
 
 # --------------------------------------------------------------------------------------
 # Cross-validation and the fitting diagnosis
@@ -857,3 +863,20 @@ TUNE_SECONDS: dict[str, int] = {
 #: Most settings one search tries, however fast they are. More tries on the same folds
 #: means more luck in the winner.
 TUNE_MAX_TRIALS = _int("TUNE_MAX_TRIALS", 40)
+
+
+# --------------------------------------------------------------------------------------
+# What one account may use. See app/limits.py
+# --------------------------------------------------------------------------------------
+
+#: Bytes and datasets an account may keep, counting everything made from them.
+ACCOUNT_STORAGE_BYTES = _int("ACCOUNT_STORAGE_BYTES", 1024 ** 3)
+ACCOUNT_DATASETS = _int("ACCOUNT_DATASETS", 100)
+
+#: Preparations an account may have waiting or running. Training is always one at a time.
+ACCOUNT_RUNS = _int("ACCOUNT_RUNS", 3)
+
+#: Requests that read a whole table, at once in each API process, and how long another
+#: may wait for its turn. One account gets at most one place fewer than there are.
+HEAVY_REQUESTS = _int("HEAVY_REQUESTS", 3)
+HEAVY_WAIT_SECONDS = _int("HEAVY_WAIT_SECONDS", 60)

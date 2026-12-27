@@ -79,9 +79,9 @@ TRAIN_PHASES: frozenset[str] = frozenset(
      "tune"}
 )
 
-#: How many scratch objects one job may leave behind: an estimator and a background
-#: frame per family. Bounded so a leak is visible rather than gradual.
-_SCRATCH_KINDS = ("model", "frame")
+#: How many scratch objects one job may leave behind: an estimator, a background frame and
+#: the scores, per family. Bounded so a leak is visible rather than gradual.
+_SCRATCH_KINDS = ("model", "frame", "part")
 
 
 # --------------------------------------------------------------------------------------
@@ -155,6 +155,23 @@ def load_fitted(job_id: str, family: str) -> tuple[Any, pd.DataFrame | None]:
         # requirement: `explain_model` falls back to the training fold.
         frame = None
     return model, frame
+
+
+def put_part(job_id: str, part: dict[str, Any]) -> None:
+    """Keep one family's scores where they outlive its worker. See ``recovery.close``."""
+    get_storage().put(scratch_key(job_id, part["family"], "part"), json.dumps(part, default=str).encode())
+
+
+def stored_parts(job_id: str, families: Sequence[str]) -> list[dict[str, Any]]:
+    """One part for every family, with a stand-in for each that never reported."""
+    from app.services.recovery import missing_part
+
+    storage = get_storage()
+    parts = []
+    for family in families:
+        key = scratch_key(job_id, family, "part")
+        parts.append(json.loads(storage.get(key)) if storage.exists(key) else missing_part(family))
+    return parts
 
 
 def discard_scratch(job_id: str, families: Sequence[str]) -> int:

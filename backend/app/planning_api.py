@@ -35,6 +35,7 @@ from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -52,9 +53,12 @@ from app.db import (
     Workspace,
     get_session,
 )
-from app import config, progress
+from app import config, limits, progress
+from app.limits import heavy
 from app.plan import ACTIONS_FOR_KIND
-from app.services import advisor, jobs, plan_health, planning, results, reuse, training_job, tuning
+from app.services import (
+    advisor, jobs, plan_health, planning, recovery, results, reuse, training_job, tuning,
+)
 from app.services.ingest import IngestError, IngestResult, read_upload
 from app.storage import StorageError, get_storage
 
@@ -218,6 +222,7 @@ def run_view(row: Run, detail: bool = True) -> dict[str, Any]:
     "/api/datasets/{dataset_id}/plan",
     status_code=201,
     summary="Propose a preprocessing plan",
+    dependencies=[Depends(heavy, scope="function")],
 )
 def propose_plan(
     dataset_id: str,
@@ -340,6 +345,7 @@ def edit_plan(
 @router.post(
     "/api/plans/{plan_id}/health-preview",
     summary="What this plan would do to the dataset's health",
+    dependencies=[Depends(heavy, scope="function")],
 )
 def preview_plan_health(
     plan_id: str,
@@ -433,6 +439,8 @@ def run_plan(
     token = (request or RunRequest()).stream
     streams = (progress.private_stream(plan_row.project_id, token),) if token else ()
 
+    limits.check_queue(session, plan_row.project_id)
+    limits.check_space(session)
     run = planning.create_run(session, plan_row)
     run_id = run.id
 
@@ -500,7 +508,9 @@ async def _events(stream_id: str, after: int, disconnected) -> AsyncIterator[str
         if await disconnected():
             return
 
-        batch = progress.since(stream_id, cursor)
+        # On a thread: this loop is shared by everybody, and a query that has to wait for
+        # a connection would make all of them wait with it.
+        batch = await run_in_threadpool(progress.since, stream_id, cursor)
         for event in batch:
             cursor = event["seq"]
             last_spoke = time.monotonic()
@@ -509,7 +519,7 @@ async def _events(stream_id: str, after: int, disconnected) -> AsyncIterator[str
                 return
 
         now = time.monotonic()
-        if not batch and progress.is_done(stream_id):
+        if not batch and await run_in_threadpool(progress.is_done, stream_id):
             # Everything was replayed and the terminal event was before our cursor:
             # there is nothing more coming.
             return
@@ -586,6 +596,8 @@ def list_runs(dataset_id: str, session: Session = Depends(get_session)) -> Any:
     rows = session.scalars(
         select(Run).where(Run.dataset_id == dataset_id).order_by(Run.created_at.desc())
     ).all()
+    for row in rows:
+        recovery.close_if_lost(session, row)
     return {"dataset_id": dataset_id, "runs": [run_view(row, detail=False) for row in rows]}
 
 
@@ -598,6 +610,7 @@ def _get_run(run_id: str, session: Session) -> Run:
     run = session.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="No run with that id.")
+    recovery.close_if_lost(session, run)
     return run
 
 
@@ -661,6 +674,7 @@ def _get_job(job_id: str, session: Session) -> TrainingJob:
     job = session.get(TrainingJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"There is no training job {job_id!r}.")
+    recovery.close_if_lost(session, job)
     return job
 
 
@@ -716,6 +730,8 @@ def list_training_jobs(run_id: str, session: Session = Depends(get_session)) -> 
         .where(TrainingJob.run_id == run_id, TrainingJob.kind == "train")
         .order_by(TrainingJob.created_at.desc())
     ).all()
+    for row in rows:
+        recovery.close_if_lost(session, row)
     return {"run_id": run_id, "jobs": [jobs.job_view(row) for row in rows]}
 
 
@@ -744,12 +760,19 @@ def list_tuning_jobs(run_id: str, session: Session = Depends(get_session)) -> An
         .where(TrainingJob.run_id == run_id, TrainingJob.kind == "tune")
         .order_by(TrainingJob.created_at.desc())
     ).all()
+    for row in rows:
+        recovery.close_if_lost(session, row)
     return {
         "run_id": run_id,
         "efforts": config.TUNE_SECONDS,
         "most": config.TUNE_MAX_TRIALS,
         "jobs": [jobs.job_view(row) for row in rows],
     }
+
+
+def _new_events(job_id: str, after: int) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        return jobs.events_since(session, job_id, after)
 
 
 async def _job_events(job_id: str, after: int, disconnected) -> AsyncIterator[str]:
@@ -768,12 +791,7 @@ async def _job_events(job_id: str, after: int, disconnected) -> AsyncIterator[st
         if await disconnected():
             return
 
-        session = SessionLocal()
-        try:
-            batch = jobs.events_since(session, job_id, cursor)
-        finally:
-            session.close()
-
+        batch = await run_in_threadpool(_new_events, job_id, cursor)
         for one in batch:
             cursor = one["seq"]
             last_spoke = time.monotonic()
@@ -944,7 +962,11 @@ def _bundle_readme(run: Run, models: dict[str, Any] | None, explain: dict[str, A
     return "\n".join(lines)
 
 
-@router.get("/api/runs/{run_id}/bundle.zip", summary="Download everything for this run")
+@router.get(
+    "/api/runs/{run_id}/bundle.zip",
+    summary="Download everything for this run",
+    dependencies=[Depends(heavy, scope="function")],
+)
 def download_bundle(run_id: str, session: Session = Depends(get_session)) -> Any:
     """Every artifact this run produced, in one archive, with a generated README.
 
@@ -1041,6 +1063,16 @@ def get_artifact(run_id: str, name: str, session: Session = Depends(get_session)
             )
         },
     )
+
+
+# --------------------------------------------------------------------------------------
+# What the account is using
+# --------------------------------------------------------------------------------------
+
+
+@router.get("/api/usage", summary="Space this account uses, and how much it may use")
+def read_usage(session: Session = Depends(get_session)) -> Any:
+    return limits.usage(session)
 
 
 # --------------------------------------------------------------------------------------
@@ -1174,6 +1206,7 @@ def advisor_status(session: Session = Depends(get_session)) -> Any:
 @router.post(
     "/api/datasets/{dataset_id}/advisor/dismiss",
     summary="Go back to the measured target",
+    dependencies=[Depends(heavy, scope="function")],
 )
 def dismiss_advice(
     dataset_id: str, session: Session = Depends(get_session)

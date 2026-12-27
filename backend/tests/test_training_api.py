@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import TRAINING_CONCURRENCY
 from app.main import app
 from app.services.ingest import read_upload
 
@@ -81,13 +82,13 @@ def test_training_returns_six_families_with_held_out_scores(trained_run: dict) -
 
 
 def test_the_leaderboard_reports_measured_concurrency(trained_run: dict) -> None:
-    """Three workers, six jobs, and an overlap figure that came from a clock."""
+    """A few workers, six jobs, and an overlap figure that came from a clock."""
     concurrency = trained_run["board"]["concurrency"]
 
     assert concurrency["submitted"] == 6
-    assert concurrency["workers"] == 3
+    assert concurrency["workers"] == TRAINING_CONCURRENCY
     assert concurrency["threads_per_model"] == 1
-    assert 1 <= concurrency["max_observed_overlap"] <= 3
+    assert 1 <= concurrency["max_observed_overlap"] <= TRAINING_CONCURRENCY
 
 
 def test_no_model_row_ever_carries_a_fabricated_zero(trained_run: dict) -> None:

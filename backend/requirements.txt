@@ -7,6 +7,10 @@
 # same input and the same seed, would falsify the determinism guarantee in §6.
 #
 # Install:  pip install -r requirements.txt
+#
+# What these packages bring with them is pinned in constraints.txt.
+
+-c constraints.txt
 
 # --- data and modelling ---------------------------------------------------------------
 pandas==2.3.3
@@ -58,8 +62,8 @@ psutil==7.2.1            # memory watchdog; macOS refuses to lower RLIMIT_AS
 # pool's 7.1s, the difference being broker overhead — and that is not what it buys. It
 # buys the work leaving the web process, so a long job neither holds a request open nor
 # competes with the server for the GIL; a job that survives a restart; and the option of
-# more than one machine. Threads remain the default (config.TRAINING_BACKEND), because
-# the application must work where none of this is installed.
+# more than one machine. The worker is required: nothing
+# is trained or prepared inside the API.
 celery==5.7.0
 redis==8.2.1             # the broker and result backend a deployment uses
 
@@ -88,4 +92,4 @@ python-dotenv==1.2.2
 # --- sending email --------------------------------------------------------------------
 # Certificate authorities for the connection to the mail server. Python from python.org
 # on macOS ships with none. MPL-2.0.
-certifi==2026.2.25
+certifi==2026.11.20
